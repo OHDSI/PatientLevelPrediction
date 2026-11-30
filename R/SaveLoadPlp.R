@@ -951,6 +951,13 @@ getPlpSensitiveColumns <- function() {
           predictedRisk, "observed_incidence", "observed_incidence_lb",
           "observed_incidence_ub"
         )
+      ),
+      # survival rows have no outcome count
+      list(
+        countFrom = calibrationEventCounts,
+        alsoCensor = c(
+          "observed_incidence", "observed_incidence_lb", "observed_incidence_ub"
+        )
       )
     ),
     demographic_summary = list(
@@ -1012,6 +1019,15 @@ participantPercentCounts <- function(result) {
   counts <- rep(NA_real_, nrow(result))
   counts[isPercent] <- round(as.numeric(result$value[isPercent]) * designSize[isPercent] / 100)
   counts
+}
+
+
+# The number of events a calibration_summary row stands for. Survival rows have
+# no outcome count, but their incidence times the number at risk gives it back
+# (for binary rows this is their outcome count).
+calibrationEventCounts <- function(result) {
+  colnames(result) <- tolower(gsub("_", "", colnames(result)))
+  round(as.numeric(result$observedincidence) * as.numeric(result$personcountatrisk))
 }
 
 

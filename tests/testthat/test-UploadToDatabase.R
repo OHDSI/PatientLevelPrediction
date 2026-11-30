@@ -1240,9 +1240,11 @@ test_that("addCalibrationSummary warns about calibration summaries it cannot sto
     prediction = prediction, evalColumn = "evaluationType", numberOfStrata = 10,
     truncateFraction = 0.01, timepoint = 365
   )
+  # a column both model types have is missing
+  survivalCalibration$averagePredictedProbability <- NULL
   output <- upload(survivalCalibration, performanceId = 1)
   expect_true(any(grepl("Calibration summary for performance 1 was not uploaded", output)))
-  expect_true(any(grepl("personCountWithOutcome", output)))
+  expect_true(any(grepl("averagePredictedProbability", output)))
   expect_equal(stored(1), 0)
 
   binaryCalibration <- data.frame(
@@ -1257,12 +1259,27 @@ test_that("addCalibrationSummary warns about calibration summaries it cannot sto
 })
 
 test_that("addCalibrationSummary stores survival calibration summaries", {
-  testthat::skip("Storing survival calibration needs a results schema migration, see issue #691")
   skip_if_not_installed("ResultModelManager")
   skip_if_not_installed("survival")
   connectionDetails <- newUploadDb()
   conn <- DatabaseConnector::connect(connectionDetails)
   on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  upload <- function(calibration, performanceId) {
+    capturedWarnings(PatientLevelPrediction:::addCalibrationSummary(
+      conn = conn, resultSchema = "main", targetDialect = "sqlite", tablePrefix = "",
+      performanceId = performanceId,
+      performanceEvaluation = list(calibrationSummary = calibration), overWriteIfExists = TRUE,
+      tempEmulationSchema = NULL
+    ))
+  }
+  stored <- function(performanceId) {
+    DatabaseConnector::querySql(conn, paste(
+      "select * from main.calibration_summary where performance_id =", performanceId,
+      "order by prediction_threshold;"
+    ), snakeCaseToCamelCase = TRUE)
+  }
+
+  withr::local_seed(1)
   prediction <- data.frame(
     rowId = 1:300, value = stats::runif(300, 0.01, 0.5),
     outcomeCount = stats::rbinom(300, 1, 0.3), survivalTime = stats::rexp(300, 1 / 300) + 1,
@@ -1272,11 +1289,67 @@ test_that("addCalibrationSummary stores survival calibration summaries", {
     prediction = prediction, evalColumn = "evaluationType", numberOfStrata = 10,
     truncateFraction = 0.01, timepoint = 365
   )
-  PatientLevelPrediction:::addCalibrationSummary(
-    conn = conn, resultSchema = "main", targetDialect = "sqlite", tablePrefix = "", performanceId = 1,
-    performanceEvaluation = list(calibrationSummary = calibration), overWriteIfExists = TRUE,
-    tempEmulationSchema = NULL
+  output <- upload(calibration, performanceId = 1)
+  expect_false(any(grepl("was not uploaded", output)))
+  survivalRows <- stored(1)
+  expect_equal(nrow(survivalRows), nrow(calibration))
+  calibration <- calibration[order(calibration$predictionThreshold), ]
+  expect_equal(survivalRows$personCountAtRisk, unname(calibration$PersonCountAtRisk))
+  expect_equal(survivalRows$observedIncidence, unname(calibration$observedIncidence))
+  expect_equal(survivalRows$observedIncidenceLb, unname(calibration$observedIncidenceLB))
+  expect_equal(survivalRows$observedIncidenceUb, unname(calibration$observedIncidenceUB))
+  expect_equal(survivalRows$medianPredictedProbability, unname(calibration$MedianPredictedProbability))
+  expect_true(all(is.na(survivalRows$personCountWithOutcome)))
+
+  # binary rows are stored as before, without bounds
+  binaryCalibration <- PatientLevelPrediction:::getCalibrationSummary_binary(
+    prediction = prediction, evalColumn = "evaluationType", numberOfStrata = 10,
+    truncateFraction = 0.05
   )
-  stored <- DatabaseConnector::querySql(conn, "select count(*) as n from main.calibration_summary;", snakeCaseToCamelCase = TRUE)$n
-  expect_equal(stored, nrow(calibration))
+  output <- upload(binaryCalibration, performanceId = 2)
+  expect_false(any(grepl("was not uploaded", output)))
+  binaryRows <- stored(2)
+  expect_equal(nrow(binaryRows), nrow(binaryCalibration))
+  expect_equal(sum(binaryRows$personCountWithOutcome), sum(prediction$outcomeCount))
+  expect_true(all(is.na(binaryRows$observedIncidenceLb)))
+  expect_true(all(is.na(binaryRows$observedIncidenceUb)))
+})
+
+test_that("Migration_4 adds the calibration bounds to an existing results database", {
+  skip_if_not_installed("RSQLite")
+  sqliteFile <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(sqliteFile), add = TRUE)
+  connectionDetails <- DatabaseConnector::createConnectionDetails(dbms = "sqlite", server = sqliteFile)
+  conn <- DatabaseConnector::connect(connectionDetails)
+  on.exit(DatabaseConnector::disconnect(conn), add = TRUE, after = FALSE)
+
+  # the calibration_summary table of PlpResultTables.sql
+  DatabaseConnector::executeSql(conn, paste(
+    "create table main.calibration_summary (",
+    "  performance_id int NOT NULL, evaluation VARCHAR(10), prediction_threshold float,",
+    "  person_count_at_risk int, person_count_with_outcome int,",
+    "  average_predicted_probability float, st_dev_predicted_probability float,",
+    "  min_predicted_probability float, p_25_predicted_probability float,",
+    "  median_predicted_probability float, p_75_predicted_probability float,",
+    "  max_predicted_probability float, observed_incidence float",
+    ");",
+    "insert into main.calibration_summary (performance_id, evaluation, person_count_at_risk,",
+    "  person_count_with_outcome, observed_incidence) values (1, 'Test', 10, 1, 0.1);"
+  ), progressBar = FALSE, reportOverallTime = FALSE)
+
+  migrationSql <- SqlRender::loadRenderTranslateSql(
+    sqlFilename = "migrations/Migration_4-add_calibration_bounds.sql",
+    packageName = "PatientLevelPrediction",
+    dbms = "sqlite",
+    database_schema = "main",
+    table_prefix = ""
+  )
+  DatabaseConnector::executeSql(conn, migrationSql, progressBar = FALSE, reportOverallTime = FALSE)
+
+  migrated <- DatabaseConnector::querySql(conn, "select * from main.calibration_summary;",
+    snakeCaseToCamelCase = TRUE
+  )
+  expect_true(all(c("observedIncidenceLb", "observedIncidenceUb") %in% colnames(migrated)))
+  expect_equal(migrated$personCountWithOutcome, 1)
+  expect_true(is.na(migrated$observedIncidenceLb))
 })

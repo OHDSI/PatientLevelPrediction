@@ -176,7 +176,7 @@ calibration_summary,performance_id,int,Yes,No,No,No,The corresponding performanc
 calibration_summary,evaluation,varchar,Yes,No,No,No,The type of evalaution (test/train/CV)
 calibration_summary,prediction_threshold,float,Yes,No,No,No,The cut-off value being summarised
 calibration_summary,person_count_at_risk,int,Yes,No,No,Yes,The number of people in the target population
-calibration_summary,person_count_with_outcome,int,Yes,No,No,Yes,The number of target patients with the outcome during TAR
+calibration_summary,person_count_with_outcome,int,No,No,Yes,Yes,The number of target patients with the outcome during TAR (NA for survival models)
 calibration_summary,average_predicted_probability,float,Yes,No,No,No,the mean predicted risk 
 calibration_summary,st_dev_predicted_probability,float,Yes,No,No,No,the standard deviation of the predicted risk
 calibration_summary,min_predicted_probability,float,Yes,No,No,No,the min predicted risk
@@ -184,7 +184,9 @@ calibration_summary,p_25_predicted_probability,float,Yes,No,No,No,the 25% quanti
 calibration_summary,median_predicted_probability,float,Yes,No,No,No,The median predicted risk
 calibration_summary,p_75_predicted_probability,float,Yes,No,No,No,the 75% quantile of predicted risk
 calibration_summary,max_predicted_probability,float,Yes,No,No,No,the max predicted risk
-calibration_summary,observed_incidence,float,Yes,No,No,No,The true incidence (outcome %)
+calibration_summary,observed_incidence,float,No,No,Yes,No,The true incidence (outcome %; Kaplan-Meier incidence at the prediction timepoint for survival models)
+calibration_summary,observed_incidence_lb,float,No,No,Yes,No,The lower bound of the 95% confidence interval of the observed incidence (survival models)
+calibration_summary,observed_incidence_ub,float,No,No,Yes,No,The upper bound of the 95% confidence interval of the observed incidence (survival models)
 evaluation_statistics,performance_id,int,Yes,No,No,No,The corresponding performance id
 evaluation_statistics,evaluation,varchar,Yes,No,No,No,The type of evalaution (test/train/CV)
 evaluation_statistics,metric,varchar,Yes,No,No,No,The metric of interest

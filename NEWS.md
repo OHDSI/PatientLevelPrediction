@@ -315,7 +315,14 @@ can be refitted or re-evaluated.
 - Fixed `extractDatabaseToCsv()` with missing counts, which are now left
   uncensored.
 - Fixed `viewPlp()` with a single external validation result.
-- Uploads that drop a survival calibration summary now warn (#691).
+- Survival calibration summaries are uploaded to the results database; they
+  were dropped before (#691). `Migration_4` adds `observed_incidence_lb` and
+  `observed_incidence_ub` (the Kaplan-Meier confidence bounds) to
+  `calibration_summary`, `person_count_with_outcome` is NULL for survival rows,
+  and survival summaries now include the predicted-risk statistics of each bin.
+  An upload missing a column both model types share still warns. On export,
+  survival bins with fewer than `minCellCount` events (incidence times number at
+  risk) have their incidence and bounds censored.
 - Models trained with `createPreprocessSettings(normalize = FALSE)` predict
   after `savePlpModel()` and `loadPlpModel()`, also when saved by earlier
   versions; `predictPlp()` stopped with "Data frame with at least one column

@@ -343,6 +343,38 @@ test_that("applyMinCellCount censors the values that give a count back", {
   expect_true(all(minCellResult[1, ] == -1))
   expect_equal(minCellResult[2, ], calibration[2, ])
 
+  # survival rows have no outcome count: the incidence gives the events back
+  survivalCalibration <- data.frame(
+    person_count_at_risk = c(100, 100, 3),
+    person_count_with_outcome = NA_real_,
+    average_predicted_probability = c(0.02, 0.3, 0.1),
+    observed_incidence = c(0.02, 0.3, 0.5),
+    observed_incidence_lb = c(0.01, 0.2, 0.1),
+    observed_incidence_ub = c(0.05, 0.4, 0.9)
+  )
+  minCellResult <- applyMinCellCount(
+    "calibration_summary", getPlpSensitiveColumns(), survivalCalibration, 5
+  )
+  bounds <- c("observed_incidence", "observed_incidence_lb", "observed_incidence_ub")
+  expect_equal(unname(unlist(minCellResult[1, bounds])), c(-1, -1, -1))
+  expect_equal(minCellResult$average_predicted_probability[1], 0.02)
+  expect_equal(minCellResult[2, ], survivalCalibration[2, ])
+  expect_true(all(minCellResult[3, ] == -1))
+
+  # the in-memory survival summary has no outcome count column
+  shareable <- data.frame(
+    PersonCountAtRisk = c(100, 100),
+    averagePredictedProbability = c(0.02, 0.3),
+    observedIncidence = c(0.02, 0.3),
+    observedIncidenceLB = c(0.01, 0.2),
+    observedIncidenceUB = c(0.05, 0.4)
+  )
+  minCellResult <- applyMinCellCount(
+    "calibration_summary", getPlpSensitiveColumns(), shareable, 5
+  )
+  expect_equal(minCellResult$observedIncidenceLB, c(-1, 0.2))
+  expect_equal(minCellResult$PersonCountAtRisk, c(100, 100))
+
   distribution <- data.frame(
     class_label = c(0, 1),
     person_count = c(500, 2),
