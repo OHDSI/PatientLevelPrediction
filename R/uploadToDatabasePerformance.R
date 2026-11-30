@@ -594,10 +594,13 @@ addCalibrationSummary <- function(conn, resultSchema, targetDialect,
     return(x)
   }
   colnames(value) <- sapply(colnames(value), firstLower)
+  # the survival bounds are observedIncidenceLB/UB, the table columns
+  # observed_incidence_lb/ub, which read back as observedIncidenceLb/Ub
+  colnames(value) <- sub("^observedIncidence(L|U)B$", "observedIncidence\\1b", colnames(value))
 
   value$performanceId <- performanceId
 
-  # get column names and check all present in object
+  # get column names and check the columns of both model types are present
   columnNames <- getColumnNames(
     conn = conn,
     resultSchema = resultSchema,
@@ -606,13 +609,21 @@ addCalibrationSummary <- function(conn, resultSchema, targetDialect,
     tableName = "calibration_summary",
     tempEmulationSchema = tempEmulationSchema
   )
-  isValid <- sum(colnames(value) %in% columnNames) == length(columnNames)
+  requiredColumns <- c(
+    "performanceId", "evaluation", "predictionThreshold", "personCountAtRisk",
+    "averagePredictedProbability", "observedIncidence"
+  )
+  missingColumns <- setdiff(requiredColumns, colnames(value))
+  isValid <- length(missingColumns) == 0
   if (!isValid) {
     ParallelLogger::logWarn(paste0(
       "Calibration summary for performance ", performanceId, " was not uploaded. Missing columns: ",
-      paste(setdiff(columnNames, colnames(value)), collapse = ", ")
+      paste(missingColumns, collapse = ", ")
     ))
   }
+  # columns of one model type only, such as personCountWithOutcome for
+  # survival models or the bounds for binary models, are stored as NULL
+  value[setdiff(columnNames, colnames(value))] <- NA_real_
 
   exists <- checkResultExists(
     conn = conn,

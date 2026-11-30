@@ -195,8 +195,18 @@ getCalibrationSummary_survival <- function(
     n.groups <- length(levels(groups))
     # labels are rounded and can repeat, so bins are selected by their integer code
     groupIds <- as.integer(groups)
-    pred <- tapply(predictionOfInterest$value, groups, mean)
-    sizesN <- tapply(predictionOfInterest$value, groups, length)
+    groupStat <- function(fun) {
+      unname(tapply(
+        predictionOfInterest$value, factor(groupIds, levels = seq_len(n.groups)), fun
+      ))
+    }
+    pred <- groupStat(mean)
+    sizesN <- groupStat(length)
+    riskQuantiles <- do.call(rbind, lapply(seq_len(n.groups), function(q) {
+      stats::quantile(predictionOfInterest$value[groupIds == q],
+        probs = c(0, 0.25, 0.5, 0.75, 1), names = FALSE
+      )
+    }))
     obs.q <- NULL
     obs.lower.q <- NULL
     obs.upper.q <- NULL
@@ -229,6 +239,12 @@ getCalibrationSummary_survival <- function(
         )
       ),
       averagePredictedProbability = pred,
+      StDevPredictedProbability = groupStat(stats::sd),
+      MinPredictedProbability = riskQuantiles[, 1],
+      P25PredictedProbability = riskQuantiles[, 2],
+      MedianPredictedProbability = riskQuantiles[, 3],
+      P75PredictedProbability = riskQuantiles[, 4],
+      MaxPredictedProbability = riskQuantiles[, 5],
       observedIncidence = obs.q,
       observedIncidenceLB = obs.lower.q,
       observedIncidenceUB = obs.upper.q,

@@ -66,7 +66,9 @@ test_that("getCalibration survival", {
 
   expect_true("evaluation" %in% colnames(calib))
   expect_equal(nrow(calib), 50)
-  expect_equal(ncol(calib), 7)
+  expect_equal(ncol(calib), 13)
+  expect_true(all(calib$MinPredictedProbability <= calib$MedianPredictedProbability))
+  expect_true(all(calib$MedianPredictedProbability <= calib$MaxPredictedProbability))
 })
 
 test_that("survival calibration is evaluated at the requested horizon", {
@@ -164,4 +166,7 @@ test_that("survival calibration keeps bins with identical printed labels separat
   expect_equal(unname(result$observedIncidence), (seq_along(values) - 1) / 10)
   expect_equal(unname(result$PersonCountAtRisk), rep(10, length(values)))
   expect_equal(unname(result$averagePredictedProbability), values)
+  expect_equal(unname(result$MinPredictedProbability), values)
+  expect_equal(unname(result$MaxPredictedProbability), values)
+  expect_equal(unname(result$StDevPredictedProbability), rep(0, length(values)))
 })
