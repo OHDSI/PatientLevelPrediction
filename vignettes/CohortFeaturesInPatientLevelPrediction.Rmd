@@ -1,0 +1,267 @@
+---
+title: "Cohort features in PatientLevelPrediction"
+output:
+  html_document:
+    theme: flatly
+    highlight: tango
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 2
+    number_sections: true
+    df_print: paged
+    code_folding: show
+---
+
+<style>
+  body { font-size: 16px; line-height: 1.6; }
+  h1 { border-bottom: 2px solid #2c3e50; padding-bottom: 6px; margin-top: 40px; }
+  pre { border-radius: 6px; }
+  .main-container { max-width: 1100px; }
+</style>
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+```
+
+# Introduction
+
+This demo shows how a cohort can be used as a feature (covariate) in a
+PatientLevelPrediction model. We use Eunomia and:
+
+1. Create a new cohort (prior acute pharyngitis) in the Eunomia cohort table.
+2. Define the feature with `FeatureExtraction::createCohortBasedCovariateSettings`.
+3. Use it in `PatientLevelPrediction::createModelDesign`.
+4. Run `PatientLevelPrediction::runMultiplePlp`.
+
+```{r libraries}
+library(Eunomia)
+library(DatabaseConnector)
+library(FeatureExtraction)
+library(PatientLevelPrediction)
+```
+
+# Connect to Eunomia
+
+```{r connect}
+connectionDetails <- getEunomiaConnectionDetails()
+cdmDatabaseSchema <- "main"
+cohortDatabaseSchema <- "main"
+cohortTable <- "cohort"
+
+# Creates the default Eunomia cohorts (target = 1, outcomes 3 and 4 etc.)
+createCohorts(
+  connectionDetails = connectionDetails,
+  cdmDatabaseSchema = cdmDatabaseSchema,
+  cohortDatabaseSchema = cohortDatabaseSchema,
+  cohortTable = cohortTable
+)
+
+connection <- connect(connectionDetails)
+querySql(connection, "SELECT cohort_definition_id, COUNT(*) AS n FROM main.cohort GROUP BY 1;")
+```
+
+# Create a new cohort to use as a feature
+
+We add a new cohort (id 100) to the Eunomia cohort table: patients with a
+diagnosis of acute pharyngitis (concept 4112343 and descendants), using the first
+occurrence as the cohort start date.
+
+```{r featureCohort}
+featureCohortId <- 100
+
+sql <- "
+DELETE FROM @cohort_database_schema.@cohort_table
+WHERE cohort_definition_id = @cohort_id;
+
+INSERT INTO @cohort_database_schema.@cohort_table
+  (cohort_definition_id, subject_id, cohort_start_date, cohort_end_date)
+SELECT @cohort_id, co.person_id, MIN(co.condition_start_date), MIN(co.condition_start_date)
+FROM @cdm_database_schema.condition_occurrence co
+WHERE co.condition_concept_id IN (
+  SELECT descendant_concept_id
+  FROM @cdm_database_schema.concept_ancestor
+  WHERE ancestor_concept_id = 4112343
+)
+GROUP BY co.person_id;
+"
+
+executeSql(
+  connection,
+  SqlRender::render(
+    sql,
+    cohort_database_schema = cohortDatabaseSchema,
+    cohort_table = cohortTable,
+    cdm_database_schema = cdmDatabaseSchema,
+    cohort_id = featureCohortId
+  )
+)
+
+querySql(connection, "SELECT cohort_definition_id, COUNT(*) AS n FROM main.cohort GROUP BY 1;")
+disconnect(connection)
+```
+
+## Using ATLAS to define the cohort
+
+Writing custom SQL is fine for a demo, but the most common approach in practice
+is to design the cohort logic in ATLAS and then generate it with
+[CohortGenerator](https://ohdsi.github.io/CohortGenerator/). The workflow is:
+
+1. Design and save the cohort definition in ATLAS.
+2. Use `ROhdsiWebApi` to pull the cohort definition(s) from ATLAS into a cohort
+   definition set (with the cohort SQL and JSON).
+3. Use `CohortGenerator` to create the cohort table and generate the cohorts
+   into it.
+4. Use the generated cohort id(s) and table in
+   `createCohortBasedCovariateSettings`, exactly as below.
+
+This is not run here because it needs access to an ATLAS/WebAPI instance
+(`baseUrl` is a placeholder):
+
+```{r atlas, eval=FALSE}
+library(CohortGenerator)
+
+baseUrl <- "https://your-atlas-instance/WebAPI"
+
+cohortDefinitionSet <- ROhdsiWebApi::exportCohortDefinitionSet(
+  baseUrl = baseUrl,
+  cohortIds = c(1234) # the ATLAS cohort id of the feature cohort
+)
+
+cohortTableNames <- getCohortTableNames(cohortTable = cohortTable)
+createCohortTables(
+  connectionDetails = connectionDetails,
+  cohortDatabaseSchema = cohortDatabaseSchema,
+  cohortTableNames = cohortTableNames
+)
+
+generateCohortSet(
+  connectionDetails = connectionDetails,
+  cdmDatabaseSchema = cdmDatabaseSchema,
+  cohortDatabaseSchema = cohortDatabaseSchema,
+  cohortTableNames = cohortTableNames,
+  cohortDefinitionSet = cohortDefinitionSet
+)
+```
+
+Note that `createCohortTables` creates the table, so for a real study generate
+the target and outcome cohorts together with the feature cohort in the same
+cohort table.
+
+# Cohort based covariate settings
+
+`covariateCohorts` is a data frame with the `cohortId` and `cohortName` of each
+cohort to use as a feature. The covariate is 1 if the person is in the cohort
+within the window (`startDay` to `endDay` relative to index).
+
+```{r covariateSettings}
+cohortCovariateSettings <- createCohortBasedCovariateSettings(
+  analysisId = 456,
+  covariateCohortDatabaseSchema = cohortDatabaseSchema,
+  covariateCohortTable = cohortTable,
+  covariateCohorts = data.frame(
+    cohortId = featureCohortId,
+    cohortName = "Prior acute pharyngitis"
+  ),
+  valueType = "binary",
+  startDay = -9999,
+  endDay = -1
+)
+
+# Optionally combine with standard covariates
+covariateSettings <- list(
+  createCovariateSettings(useDemographicsGender = TRUE, useDemographicsAge = TRUE),
+  cohortCovariateSettings
+)
+```
+
+# Model design
+
+Target cohort 1 and outcome cohort 3 are created by `Eunomia::createCohorts`
+(see `?Eunomia::createCohorts`; in the default Eunomia set these are
+Celecoxib users and GI bleed / other outcomes).
+
+```{r modelDesign}
+populationSettings <- createStudyPopulationSettings(
+  riskWindowStart = 1,
+  riskWindowEnd = 365,
+  requireTimeAtRisk = FALSE,
+  removeSubjectsWithPriorOutcome = FALSE
+)
+
+modelDesign <- createModelDesign(
+  targetId = 1,
+  outcomeId = 3,
+  populationSettings = populationSettings,
+  covariateSettings = covariateSettings,
+  modelSettings = setLassoLogisticRegression(),
+  splitSettings = createDefaultSplitSetting(splitSeed = 42)
+)
+```
+
+# Run the prediction
+
+```{r run}
+databaseDetails <- createDatabaseDetails(
+  connectionDetails = connectionDetails,
+  cdmDatabaseSchema = cdmDatabaseSchema,
+  cdmDatabaseName = "Eunomia",
+  cdmDatabaseId = "Eunomia",
+  cohortDatabaseSchema = cohortDatabaseSchema,
+  cohortTable = cohortTable,
+  outcomeDatabaseSchema = cohortDatabaseSchema,
+  outcomeTable = cohortTable,
+  targetId = 1,
+  outcomeIds = 3
+)
+
+saveDirectory <- file.path(tempdir(), "plpCohortFeatures")
+
+results <- runMultiplePlp(
+  databaseDetails = databaseDetails,
+  modelDesignList = list(modelDesign),
+  saveDirectory = saveDirectory
+)
+```
+
+# Inspect the cohort feature in the model
+
+```{r inspect}
+plpResult <- loadPlpResult(file.path(saveDirectory, "Analysis_1", "plpResult"))
+
+# Cohort covariates appear with the cohort name; see if the feature was kept
+plpResult$model$covariateImportance[
+  grepl("pharyngitis", plpResult$model$covariateImportance$covariateName, ignore.case = TRUE),
+]
+
+plpResult$performanceEvaluation$evaluationStatistics[
+  plpResult$performanceEvaluation$evaluationStatistics$metric == "AUROC", ]
+```
+
+## Explore the results in the Shiny app
+
+You can also explore the results interactively (performance, calibration, and
+the model covariates including the cohort feature) in the PatientLevelPrediction
+Shiny app by pointing it at the save directory. This opens an interactive
+session, so it is not run when the document is rendered.
+
+```{r shiny, eval=FALSE}
+PatientLevelPrediction::viewMultiplePlp(saveDirectory)
+```
+
+Note: with the small Eunomia data the lasso may shrink the cohort feature to
+zero; the covariate is still extracted and can be inspected with
+`plpResult$model$covariateImportance` or by running with
+`setLassoLogisticRegression(variance = 1e-6)`-style settings.
+
+# Clean up
+
+Remove the files created by this demo (the saved prediction results and the
+temporary Eunomia database).
+
+```{r cleanup, eval=TRUE}
+filesToRemove <- c(saveDirectory, connectionDetails$server())
+unlink(filesToRemove, recursive = TRUE)
+file.exists(filesToRemove)
+```
