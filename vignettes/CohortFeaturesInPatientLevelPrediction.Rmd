@@ -22,7 +22,9 @@ output:
 </style>
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+eunomiaAvailable <- requireNamespace("Eunomia", quietly = TRUE)
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      eval = eunomiaAvailable)
 ```
 
 # Introduction
@@ -260,7 +262,7 @@ zero; the covariate is still extracted and can be inspected with
 Remove the files created by this demo (the saved prediction results and the
 temporary Eunomia database).
 
-```{r cleanup, eval=TRUE}
+```{r cleanup}
 filesToRemove <- c(saveDirectory, connectionDetails$server())
 unlink(filesToRemove, recursive = TRUE)
 file.exists(filesToRemove)
