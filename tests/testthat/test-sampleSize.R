@@ -24,9 +24,11 @@ ageCovariateSettings <- function() {
 # Replaces person, observation_period and cohort in a copy of Eunomia, because
 # Eunomia is too small to measure bias and has one entry per person. Index dates
 # are uniform over 2005-2020 and person IDs are sequential.
-createSamplingCdm <- function(nPersons = 20000L, maxEntriesPerPerson = 1L) {
+createSamplingCdm <- function(nPersons = 20000L, maxEntriesPerPerson = 1L, env = parent.frame()) {
+  dbFile <- tempfile(fileext = ".sqlite")
+  withr::defer(unlink(dbFile, force = TRUE), envir = env)
   connectionDetails <- Eunomia::getEunomiaConnectionDetails(
-    databaseFile = tempfile(fileext = ".sqlite")
+    databaseFile = dbFile
   )
   connection <- DatabaseConnector::connect(connectionDetails)
   on.exit(DatabaseConnector::disconnect(connection))
@@ -96,6 +98,7 @@ extractCohorts <- function(databaseDetails, ...) {
     covariateSettings = ageCovariateSettings(),
     restrictPlpDataSettings = createRestrictPlpDataSettings(...)
   )
+  on.exit(Andromeda::close(plpData$covariateData), add = TRUE)
   plpData$cohorts
 }
 
@@ -133,8 +136,9 @@ topYearShare <- function(cohorts) {
 
 test_that("sampleSize is representative of the target cohort", {
   skip_if_testing_another_database()
-  skip_if_offline()
   skip_if_not_installed("Eunomia")
+  skip_if_not_installed("curl")
+  skip_if_offline()
   cdm <- createSamplingCdm()
 
   # The limits are well above what a random sample of this size would give.
@@ -163,9 +167,14 @@ test_that("sampleSize is representative of the target cohort", {
 
 test_that("person hash has exact values in SQL", {
   skip_if_testing_another_database()
-  skip_if_offline()
   skip_if_not_installed("Eunomia")
-  connection <- DatabaseConnector::connect(Eunomia::getEunomiaConnectionDetails())
+  skip_if_not_installed("curl")
+  skip_if_offline()
+  dbFile <- tempfile(fileext = ".sqlite")
+  withr::defer(unlink(dbFile, force = TRUE))
+  connection <- DatabaseConnector::connect(
+    Eunomia::getEunomiaConnectionDetails(databaseFile = dbFile)
+  )
   withr::defer(DatabaseConnector::disconnect(connection))
 
   expectExactPersonHashes(connection, "main", "sqlite")
@@ -187,8 +196,9 @@ test_that("person hash translates to all dialects", {
 
 test_that("sampleSize counts people and keeps all their entries", {
   skip_if_testing_another_database()
-  skip_if_offline()
   skip_if_not_installed("Eunomia")
+  skip_if_not_installed("curl")
+  skip_if_offline()
   cdm <- createSamplingCdm(nPersons = 5000L, maxEntriesPerPerson = 3L)
 
   sampled <- extractCohorts(cdm$databaseDetails, sampleSize = 200)
@@ -201,8 +211,9 @@ test_that("sampleSize counts people and keeps all their entries", {
 
 test_that("sampleSize is deterministic and smaller samples are nested", {
   skip_if_testing_another_database()
-  skip_if_offline()
   skip_if_not_installed("Eunomia")
+  skip_if_not_installed("curl")
+  skip_if_offline()
   cdm <- createSamplingCdm(nPersons = 2000L)
 
   small <- extractCohorts(cdm$databaseDetails, sampleSize = 100)
@@ -214,7 +225,7 @@ test_that("sampleSize is deterministic and smaller samples are nested", {
 })
 
 # Shared server helpers live in tests/testthat/helper-databaseServers.R.
-for (serverDbms in names(databaseServers)) {
+for (serverDbms in setdiff(names(databaseServers), "sqlite")) {
   test_that(paste("sampleSize runs on", serverDbms), {
     dbms <- serverDbms
     skip_or_require_database(dbms)
@@ -259,10 +270,7 @@ for (serverDbms in names(databaseServers)) {
     # The sampling SQL on its own, without the covariate extraction below
     DatabaseConnector::renderTranslateExecuteSql(
       connection,
-      SqlRender::readSql(system.file(
-        "sql/sql_server/CreateCohorts.sql",
-        package = "PatientLevelPrediction"
-      )),
+      readPlpSql("CreateCohorts.sql"),
       cdm_database_schema = cdmSchema,
       cohort_database_schema = ohdsiSchema,
       cohort_table = cohortTable,
@@ -281,7 +289,8 @@ for (serverDbms in names(databaseServers)) {
     )
     # On Oracle, BigQuery, Spark and IRIS this temp table is a real table in the
     # schema; dropped below, or here if the test stops before that
-    withr::defer(if (DatabaseConnector::dbIsValid(connection)) {
+    cohortPersonDropped <- FALSE
+    withr::defer(if (!cohortPersonDropped && isTestConnectionOpen(connection)) {
       executeCleanupSql(connection, "DROP TABLE #cohort_person;", tempEmulationSchema = ohdsiSchema)
     })
     nPersons <- DatabaseConnector::renderTranslateQuerySql(
@@ -297,6 +306,7 @@ for (serverDbms in names(databaseServers)) {
       progressBar = FALSE,
       reportOverallTime = FALSE
     )
+    cohortPersonDropped <- TRUE
     # An idle connection can time out during the slow extractions on Spark
     DatabaseConnector::disconnect(connection)
 

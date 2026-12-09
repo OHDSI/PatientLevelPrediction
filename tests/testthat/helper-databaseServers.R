@@ -22,6 +22,8 @@
 # Platform enable/disable status is tracked in .github/database-platforms.json.
 
 databaseServers <- list(
+  "sqlite" = list(local = TRUE, package = "RSQLite"),
+  "duckdb" = list(local = TRUE, package = "duckdb"),
   "oracle" = list(prefix = "CDM5_ORACLE", connection = "SERVER"),
   "postgresql" = list(prefix = "CDM5_POSTGRESQL", connection = "SERVER"),
   "sql server" = list(prefix = "CDM5_SQL_SERVER", connection = "SERVER"),
@@ -33,15 +35,35 @@ databaseServers <- list(
     cdmSchema = "CDM53_SCHEMA"
   ),
   "iris" = list(prefix = "CDM_IRIS", connection = "CONNECTION_STRING"),
-  "bigquery" = list(prefix = "CDM_BIG_QUERY", connection = "CONNECTION_STRING"),
-  "duckdb" = list(local = TRUE)
+  "bigquery" = list(prefix = "CDM_BIG_QUERY", connection = "CONNECTION_STRING")
 )
+
+downloadedJdbcDrivers <- new.env(parent = emptyenv())
+
+readPlpSql <- function(fileName) {
+  SqlRender::readSql(system.file(
+    "sql", "sql_server", fileName,
+    package = "PatientLevelPrediction"
+  ))
+}
+
+selectedTestDatabase <- function() {
+  selected <- Sys.getenv("PLP_TEST_DATABASE")
+  if (nzchar(selected) && !selected %in% names(databaseServers)) {
+    stop(
+      "Unknown PLP_TEST_DATABASE: '", selected, "'. Expected one of: ",
+      paste(names(databaseServers), collapse = ", "),
+      call. = FALSE
+    )
+  }
+  selected
+}
 
 # In .github/workflows/database-tests.yaml, each job sets PLP_TEST_DATABASE to
 # one database. Local SQLite-only unit tests skip when another DBMS is selected.
 skip_if_testing_another_database <- function() {
   testthat::skip_if(
-    !Sys.getenv("PLP_TEST_DATABASE") %in% c("", "sqlite"),
+    !selectedTestDatabase() %in% c("", "sqlite"),
     "Only tested on SQLite"
   )
 }
@@ -56,17 +78,14 @@ serverCdmSchema <- function(dbms) {
 }
 
 serverIsAvailable <- function(dbms) {
-  if (Sys.getenv("PLP_TEST_DATABASE") != dbms) {
+  if (selectedTestDatabase() != dbms) {
     return(FALSE)
-  }
-  if (dbms == "sqlite") {
-    return(requireNamespace("Eunomia", quietly = TRUE) &&
-      requireNamespace("RSQLite", quietly = TRUE))
   }
   server <- databaseServers[[dbms]]
   if (isTRUE(server$local)) {
+    pkg <- if (is.null(server$package)) dbms else server$package
     return(requireNamespace("Eunomia", quietly = TRUE) &&
-      requireNamespace(dbms, quietly = TRUE))
+      requireNamespace(pkg, quietly = TRUE))
   }
   credentials <- if (dbms == "bigquery") "KEY_FILE" else c("USER", "PASSWORD")
   settings <- c(server$connection, "OHDSI_SCHEMA", credentials)
@@ -75,19 +94,59 @@ serverIsAvailable <- function(dbms) {
 }
 
 # Ensures a database job that selects a DBMS via PLP_TEST_DATABASE actually
-# tests it: missing secrets fail loudly instead of skipping every test.
+# tests it: unknown names or missing secrets fail loudly instead of skipping.
 skip_or_require_database <- function(dbms) {
   testthat::skip_if(
-    Sys.getenv("PLP_TEST_DATABASE") != dbms,
+    selectedTestDatabase() != dbms,
     paste(dbms, "is not selected")
   )
   if (!serverIsAvailable(dbms)) {
-    stop(dbms, " is selected in PLP_TEST_DATABASE but not configured")
+    stop(dbms, " is selected in PLP_TEST_DATABASE but not configured", call. = FALSE)
   }
 }
 
+# Downloads each JDBC driver at most once per R/JVM session so running multiple
+# test files in one process never overwrites a JAR loaded in the active JVM.
+ensureJdbcDriverDownloaded <- function(dbms) {
+  if (!isTRUE(downloadedJdbcDrivers[[dbms]])) {
+    DatabaseConnector::downloadJdbcDrivers(dbms)
+    downloadedJdbcDrivers[[dbms]] <- TRUE
+  }
+  invisible(TRUE)
+}
+
+# Masks derived secret values (e.g. URL-decoded passwords or substituted
+# connection strings) in GitHub Actions logs.
+maskGitHubSecret <- function(value) {
+  if (identical(Sys.getenv("GITHUB_ACTIONS"), "true") &&
+    is.character(value) && length(value) == 1L && nzchar(value)) {
+    clean <- gsub("[\r\n]+", " ", value)
+    cat("::add-mask::", clean, "\n", sep = "")
+  }
+  invisible(NULL)
+}
+
+# DatabaseConnector::dbIsValid() on JDBC connections only checks for a non-null
+# Java reference and stays TRUE after disconnect(), so also check isClosed().
+isTestConnectionOpen <- function(connection) {
+  if (is.null(connection)) {
+    return(FALSE)
+  }
+  if (methods::is(connection, "DatabaseConnectorJdbcConnection")) {
+    jConn <- connection@jConnection
+    if (rJava::is.jnull(jConn)) {
+      return(FALSE)
+    }
+    return(!isTRUE(tryCatch(
+      rJava::.jcall(jConn, "Z", "isClosed"),
+      error = function(e) TRUE
+    )))
+  }
+  isTRUE(tryCatch(DatabaseConnector::dbIsValid(connection), error = function(e) FALSE))
+}
+
 createServerConnectionDetails <- function(dbms, env = parent.frame()) {
-  if (dbms == "sqlite" || isTRUE(databaseServers[[dbms]]$local)) {
+  if (isTRUE(databaseServers[[dbms]]$local)) {
     dbFile <- tempfile(fileext = paste0(".", dbms))
     withr::defer(unlink(dbFile, force = TRUE), envir = env)
     return(Eunomia::getEunomiaConnectionDetails(
@@ -95,17 +154,20 @@ createServerConnectionDetails <- function(dbms, env = parent.frame()) {
       dbms = dbms
     ))
   }
-  DatabaseConnector::downloadJdbcDrivers(dbms)
+  ensureJdbcDriverDownloaded(dbms)
   if (dbms == "bigquery") {
     keyFile <- tempfile(fileext = ".json")
-    writeLines(serverSetting(dbms, "KEY_FILE"), keyFile)
     withr::defer(unlink(keyFile, force = TRUE), envir = env)
+    file.create(keyFile)
+    Sys.chmod(keyFile, "0600")
+    writeLines(serverSetting(dbms, "KEY_FILE"), keyFile)
     connectionString <- gsub(
       "<keyfile path>",
       normalizePath(keyFile, winslash = "/"),
       serverSetting(dbms, "CONNECTION_STRING"),
       fixed = TRUE
     )
+    maskGitHubSecret(connectionString)
     return(DatabaseConnector::createConnectionDetails(
       dbms = dbms,
       user = "",
@@ -114,7 +176,11 @@ createServerConnectionDetails <- function(dbms, env = parent.frame()) {
     ))
   }
   user <- serverSetting(dbms, "USER")
-  password <- URLdecode(serverSetting(dbms, "PASSWORD"))
+  rawPassword <- serverSetting(dbms, "PASSWORD")
+  password <- utils::URLdecode(rawPassword)
+  if (!identical(password, rawPassword)) {
+    maskGitHubSecret(password)
+  }
   if (databaseServers[[dbms]]$connection == "SERVER") {
     server <- serverSetting(dbms, "SERVER")
     return(DatabaseConnector::createConnectionDetails(
@@ -136,9 +202,12 @@ createServerConnectionDetails <- function(dbms, env = parent.frame()) {
 # Unique table name <= 26 chars (Oracle identifier-safe) so concurrent jobs on
 # shared test servers do not collide.
 uniqueDatabaseTableName <- function(prefix) {
-  paste0(
-    prefix, "_", substr(.Platform$OS.type, 1, 3),
-    format(Sys.time(), "%m%d%H%M%S"), sample.int(99L, 1L)
+  sprintf(
+    "%s_%s%s%04d",
+    prefix,
+    substr(.Platform$OS.type, 1, 3),
+    format(Sys.time(), "%m%d%H%M%S"),
+    sample.int(9999L, 1L)
   )
 }
 
@@ -161,14 +230,14 @@ executeCleanupSql <- function(connection, sql, ...) {
 
 # Opens a connection to the selected test database and registers cleanup.
 connectTestDatabase <- function(dbms, env = parent.frame()) {
-  isLocal <- dbms == "sqlite" || isTRUE(databaseServers[[dbms]]$local)
+  isLocal <- isTRUE(databaseServers[[dbms]]$local)
   cdmSchema <- if (isLocal) "main" else serverCdmSchema(dbms)
   ohdsiSchema <- if (isLocal) "main" else serverSetting(dbms, "OHDSI_SCHEMA")
 
   connectionDetails <- createServerConnectionDetails(dbms, env = env)
   connection <- DatabaseConnector::connect(connectionDetails)
   withr::defer(
-    if (DatabaseConnector::dbIsValid(connection)) {
+    if (isTestConnectionOpen(connection)) {
       DatabaseConnector::disconnect(connection)
     },
     envir = env
@@ -194,22 +263,25 @@ deferDropTestTable <- function(db, table, env = parent.frame()) {
   connectionDetails <- db$connectionDetails
   schema <- db$ohdsiSchema
   withr::defer(
-    {
-      cleanupConnection <- DatabaseConnector::connect(connectionDetails)
-      on.exit(
-        if (DatabaseConnector::dbIsValid(cleanupConnection)) {
-          DatabaseConnector::disconnect(cleanupConnection)
-        },
-        add = TRUE
-      )
-      executeCleanupSql(
-        cleanupConnection,
-        "DROP TABLE @schema.@table;",
-        schema = schema,
-        table = table,
-        tempEmulationSchema = schema
-      )
-    },
+    tryCatch(
+      {
+        cleanupConnection <- DatabaseConnector::connect(connectionDetails)
+        on.exit(
+          if (isTestConnectionOpen(cleanupConnection)) {
+            DatabaseConnector::disconnect(cleanupConnection)
+          },
+          add = TRUE
+        )
+        executeCleanupSql(
+          cleanupConnection,
+          "DROP TABLE @schema.@table;",
+          schema = schema,
+          table = table,
+          tempEmulationSchema = schema
+        )
+      },
+      error = function(e) warning("Cleanup failed: ", conditionMessage(e), call. = FALSE)
+    ),
     envir = env
   )
 }

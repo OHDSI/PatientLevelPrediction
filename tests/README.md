@@ -83,10 +83,22 @@ run's GitHub Actions summary so disabled platforms stay visible.
 
 ### Running locally
 
-Local platforms (`sqlite` and `duckdb`) can be run without `setup.R`:
+To run a local platform (`sqlite` or `duckdb`) without triggering `setup.R`
+model fitting, copy the test files to a temporary directory (mirroring the
+workflow):
 
 ```r
 library(PatientLevelPrediction)
 Sys.setenv(PLP_TEST_DATABASE = "duckdb")
-testthat::test_file("tests/testthat/test-databaseCdm.R")
+td <- tempfile("databaseTests")
+dir.create(td)
+file.copy(
+  c("tests/testthat/helper-databaseServers.R", "tests/testthat/test-databaseCdm.R"),
+  td
+)
+testthat::test_dir(td)
 ```
+
+(Running `testthat::test_file("tests/testthat/test-databaseCdm.R")` directly
+still sources `tests/testthat/setup.R`, which fits fixtures when
+`NOT_CRAN="true"`.)

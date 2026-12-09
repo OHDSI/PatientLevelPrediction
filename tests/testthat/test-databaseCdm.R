@@ -25,24 +25,19 @@
 # Runs in .github/workflows/database-tests.yaml with PLP_TEST_DATABASE set.
 # Shared server helpers live in tests/testthat/helper-databaseServers.R.
 
-readPlpSql <- function(fileName) {
-  SqlRender::readSql(system.file(
-    "sql", "sql_server", fileName,
-    package = "PatientLevelPrediction"
-  ))
-}
-
 # Converts date columns returned by DatabaseConnector across dialects (Date,
-# POSIXt, character, or SQLite Unix epoch seconds) to Date.
+# POSIXt, character, or SQLite Unix epoch seconds) to Date while preserving
+# each POSIXt object's timezone (JDBC uses local tz, DuckDB uses UTC).
 toCdmDate <- function(x) {
   if (inherits(x, "Date")) {
     return(x)
   }
   if (inherits(x, "POSIXt")) {
-    return(as.Date(x, tz = "UTC"))
+    tz <- attr(x, "tzone")
+    return(as.Date(x, tz = if (is.null(tz) || !length(tz)) "" else tz[1]))
   }
   if (is.numeric(x)) {
-    return(as.Date(as.POSIXct(x, origin = "1970-01-01", tz = "UTC")))
+    return(as.Date(as.POSIXct(x, origin = "1970-01-01", tz = "UTC"), tz = "UTC"))
   }
   as.Date(x)
 }
@@ -58,55 +53,60 @@ test_that("CDM SQL templates translate cleanly to all supported dialects", {
   stripComments <- function(sql) {
     gsub("(?s)/\\*.*?\\*/", "", sql, perl = TRUE)
   }
+  expectCleanSql <- function(sql, label) {
+    cleaned <- stripComments(sql)
+    expect_false(grepl("@[A-Za-z_]+", cleaned), label = paste(label, "unrendered param"))
+    expect_false(grepl("\\{[^}]+\\}\\?\\{", cleaned), label = paste(label, "unrendered condition"))
+  }
 
   for (dbms in SqlRender::listSupportedDialects()$dialect) {
-    renderedCreate <- SqlRender::render(
-      createSql,
-      cdm_database_schema = "cdm",
-      cohort_database_schema = "ohdsi",
-      cohort_table = "cohort",
-      cdm_version = "5",
-      target_id = 1,
-      study_start_date = "20100101",
-      study_end_date = "20200101",
-      first_only = FALSE,
-      washout_period = 30,
-      use_sample = TRUE,
-      sample_number = 100,
-      person_hash = PatientLevelPrediction:::personHashSql("p.person_id", dbms)
-    )
-    translatedCreate <- SqlRender::translate(
-      renderedCreate, targetDialect = dbms, tempEmulationSchema = "ohdsi"
-    )
-    expect_false(
-      grepl("@[a-z_]+", stripComments(translatedCreate)),
-      label = paste("CreateCohorts", dbms)
-    )
+    for (firstOnly in c(FALSE, TRUE)) {
+      renderedCreate <- SqlRender::render(
+        createSql,
+        cdm_database_schema = "cdm",
+        cohort_database_schema = "ohdsi",
+        cohort_table = "cohort",
+        cdm_version = "5",
+        target_id = 1,
+        study_start_date = if (firstOnly) "" else "20100101",
+        study_end_date = if (firstOnly) "" else "20200101",
+        first_only = firstOnly,
+        washout_period = if (firstOnly) 0 else 30,
+        use_sample = !firstOnly,
+        sample_number = 100,
+        person_hash = PatientLevelPrediction:::personHashSql("p.person_id", dbms)
+      )
+      translatedCreate <- SqlRender::translate(
+        renderedCreate, targetDialect = dbms, tempEmulationSchema = "ohdsi"
+      )
+      expectCleanSql(translatedCreate, paste("CreateCohorts", firstOnly, dbms))
+    }
 
     translatedCohorts <- SqlRender::translate(
       SqlRender::render(getCohortsSql, cdm_version = "5"),
       targetDialect = dbms, tempEmulationSchema = "ohdsi"
     )
-    expect_false(
-      grepl("@[a-z_]+", stripComments(translatedCohorts)),
-      label = paste("GetCohorts", dbms)
-    )
+    expectCleanSql(translatedCohorts, paste("GetCohorts", dbms))
 
-    for (outcomeTable in c("cohort", "condition_era")) {
+    for (branch in list(
+      list(table = "cohort", cdmVersion = "5"),
+      list(table = "condition_era", cdmVersion = "5"),
+      list(table = "condition_era", cdmVersion = "6")
+    )) {
       translatedOutcomes <- SqlRender::translate(
         SqlRender::render(
           getOutcomesSql,
           cdm_database_schema = "cdm",
           outcome_database_schema = "ohdsi",
-          outcome_table = outcomeTable,
+          outcome_table = branch$table,
           outcome_ids = c(2, 3),
-          cdm_version = "5"
+          cdm_version = branch$cdmVersion
         ),
         targetDialect = dbms, tempEmulationSchema = "ohdsi"
       )
-      expect_false(
-        grepl("@[a-z_]+", stripComments(translatedOutcomes)),
-        label = paste("GetOutcomes", outcomeTable, dbms)
+      expectCleanSql(
+        translatedOutcomes,
+        paste("GetOutcomes", branch$table, branch$cdmVersion, dbms)
       )
     }
 
@@ -119,29 +119,37 @@ test_that("CDM SQL templates translate cleanly to all supported dialects", {
 
 # Creates a small deterministic cohort table (<= 200 people) derived from the
 # server's own observation_period and person tables:
-#   cohort 1 (target): two entries per person at obs_start + 400..410 and + 430..445
-#   cohort 2 (outcome 1): obs_start + 435..436
-#   cohort 3 (outcome 2 & covariate cohort): two entries at + 405..406 and + 415..416
-# Every person has obs_period >= 460 days and age >= 1 at + 400 days, so washout
-# (415 days), firstExposureOnly, multiple outcomes and ln(age) all work on any CDM.
+#   cohort 1 (target): two entries per person at +400..410 and +430..445 days
+#   cohort 2 (outcome 1): +435..436 days (+5 days from entry 2)
+#   cohort 3 (outcome 2 & covariate cohort): +350..351 (outside [-30, 0] of
+#     entry 2), +405..406, and +415..416 (both inside [-30, 0] of entry 2)
+# Every person has a single observation_period >= 460 days and age >= 1 at
+# +400 days. Column name obs_start_date ends in `_date` so SqlRender casts
+# Spark DATEADD results back to DATE.
 createCdmTestCohortTable <- function(db, maxPeople = 200L) {
   cohortTable <- uniqueDatabaseTableName("plp_cdm")
   DatabaseConnector::renderTranslateExecuteSql(
     db$connection,
-    "SELECT subject_id, obs_start
+    "IF OBJECT_ID('tempdb..#plp_cdm_base', 'U') IS NOT NULL
+      DROP TABLE #plp_cdm_base;
+
+    SELECT subject_id, obs_start_date
     INTO #plp_cdm_base
     FROM (
-      SELECT subject_id, obs_start,
+      SELECT subject_id, obs_start_date,
         ROW_NUMBER() OVER (ORDER BY subject_id) AS rn
       FROM (
         SELECT op.person_id AS subject_id,
-          MIN(op.observation_period_start_date) AS obs_start
+          MIN(op.observation_period_start_date) AS obs_start_date,
+          MAX(op.observation_period_end_date) AS obs_end_date,
+          p.year_of_birth
         FROM @cdm_schema.observation_period op
         INNER JOIN @cdm_schema.person p ON op.person_id = p.person_id
-        WHERE DATEDIFF(DAY, op.observation_period_start_date, op.observation_period_end_date) >= 460
-          AND YEAR(DATEADD(DAY, 400, op.observation_period_start_date)) - p.year_of_birth >= 1
-        GROUP BY op.person_id
-      ) grouped
+        GROUP BY op.person_id, p.year_of_birth
+        HAVING COUNT(*) = 1
+      ) single_period
+      WHERE DATEDIFF(DAY, obs_start_date, obs_end_date) >= 460
+        AND YEAR(DATEADD(DAY, 400, obs_start_date)) - year_of_birth >= 1
     ) ranked
     WHERE rn <= @max_people;",
     cdm_schema = db$cdmSchema,
@@ -151,11 +159,13 @@ createCdmTestCohortTable <- function(db, maxPeople = 200L) {
     reportOverallTime = FALSE
   )
   on.exit(
-    executeCleanupSql(
-      db$connection,
-      "DROP TABLE #plp_cdm_base;",
-      tempEmulationSchema = db$ohdsiSchema
-    ),
+    if (isTestConnectionOpen(db$connection)) {
+      executeCleanupSql(
+        db$connection,
+        "DROP TABLE #plp_cdm_base;",
+        tempEmulationSchema = db$ohdsiSchema
+      )
+    },
     add = TRUE
   )
 
@@ -165,28 +175,33 @@ createCdmTestCohortTable <- function(db, maxPeople = 200L) {
     INTO @schema.@table
     FROM (
       SELECT 1 AS cohort_definition_id, subject_id,
-        DATEADD(DAY, 400, obs_start) AS cohort_start_date,
-        DATEADD(DAY, 410, obs_start) AS cohort_end_date
+        DATEADD(DAY, 400, obs_start_date) AS cohort_start_date,
+        DATEADD(DAY, 410, obs_start_date) AS cohort_end_date
       FROM #plp_cdm_base
       UNION ALL
       SELECT 1 AS cohort_definition_id, subject_id,
-        DATEADD(DAY, 430, obs_start) AS cohort_start_date,
-        DATEADD(DAY, 445, obs_start) AS cohort_end_date
+        DATEADD(DAY, 430, obs_start_date) AS cohort_start_date,
+        DATEADD(DAY, 445, obs_start_date) AS cohort_end_date
       FROM #plp_cdm_base
       UNION ALL
       SELECT 2 AS cohort_definition_id, subject_id,
-        DATEADD(DAY, 435, obs_start) AS cohort_start_date,
-        DATEADD(DAY, 436, obs_start) AS cohort_end_date
+        DATEADD(DAY, 435, obs_start_date) AS cohort_start_date,
+        DATEADD(DAY, 436, obs_start_date) AS cohort_end_date
       FROM #plp_cdm_base
       UNION ALL
       SELECT 3 AS cohort_definition_id, subject_id,
-        DATEADD(DAY, 405, obs_start) AS cohort_start_date,
-        DATEADD(DAY, 406, obs_start) AS cohort_end_date
+        DATEADD(DAY, 350, obs_start_date) AS cohort_start_date,
+        DATEADD(DAY, 351, obs_start_date) AS cohort_end_date
       FROM #plp_cdm_base
       UNION ALL
       SELECT 3 AS cohort_definition_id, subject_id,
-        DATEADD(DAY, 415, obs_start) AS cohort_start_date,
-        DATEADD(DAY, 416, obs_start) AS cohort_end_date
+        DATEADD(DAY, 405, obs_start_date) AS cohort_start_date,
+        DATEADD(DAY, 406, obs_start_date) AS cohort_end_date
+      FROM #plp_cdm_base
+      UNION ALL
+      SELECT 3 AS cohort_definition_id, subject_id,
+        DATEADD(DAY, 415, obs_start_date) AS cohort_start_date,
+        DATEADD(DAY, 416, obs_start_date) AS cohort_end_date
       FROM #plp_cdm_base
     ) entries;",
     schema = db$ohdsiSchema,
@@ -260,9 +275,7 @@ buildCohortCovariateSettingsList <- function(ohdsiSchema, cohortTable) {
   )
 }
 
-cdmTestDatabases <- c("sqlite", names(databaseServers))
-
-for (serverDbms in cdmTestDatabases) {
+for (serverDbms in names(databaseServers)) {
   test_that(paste("CDM extraction and cohort covariates work on", serverDbms), {
     dbms <- serverDbms
     skip_or_require_database(dbms)
@@ -275,9 +288,12 @@ for (serverDbms in cdmTestDatabases) {
     cohortTable <- createCdmTestCohortTable(db, maxPeople = 200L)
     deferDropTestTable(db, cohortTable)
 
-    # Derive a study window from each person's second (+430 day) entry so
-    # washout (415 days) and outcome 2 (+435 days, inside days_to_obs_end) both
-    # keep matching rows even when every person shares one obs_start (e.g. SynPUF)
+    # Derive a study window from each person's second (+430 day) entry:
+    # - When dates vary across people, use [q25, q75 + 10 days) so both
+    #   studyStartDate and studyEndDate actively filter rows while keeping
+    #   >= 50% of people with daysToObsEnd >= 10 (covering outcome 2 at +5).
+    # - When everyone shares one obs_start_date (e.g. SynPUF), keep all rows
+    #   with daysToObsEnd = 10 so outcome 2 (+5 days) still matches.
     targetDates <- DatabaseConnector::renderTranslateQuerySql(
       connection,
       "SELECT subject_id, MAX(cohort_start_date) AS entry2_date
@@ -292,8 +308,10 @@ for (serverDbms in cdmTestDatabases) {
     nPeople <- nrow(targetDates)
     expect_gt(nPeople, 0)
     entry2Dates <- sort(toCdmDate(targetDates$entry2Date))
-    startDate <- entry2Dates[1]
-    endDate <- entry2Dates[ceiling(length(entry2Dates) / 2)] + 10L
+    q25 <- entry2Dates[max(1L, floor(nPeople / 4L))]
+    q75 <- entry2Dates[ceiling(3L * nPeople / 4L)]
+    startDate <- if (q25 > entry2Dates[1] && q25 < q75) q25 else entry2Dates[1]
+    endDate <- q75 + 10L
     studyStartDate <- format(startDate, "%Y%m%d")
     studyEndDate <- format(endDate, "%Y%m%d")
 
@@ -317,7 +335,8 @@ for (serverDbms in cdmTestDatabases) {
       progressBar = FALSE,
       reportOverallTime = FALSE
     )
-    withr::defer(if (DatabaseConnector::dbIsValid(connection)) {
+    cohortPersonDropped <- FALSE
+    withr::defer(if (!cohortPersonDropped && isTestConnectionOpen(connection)) {
       executeCleanupSql(
         connection,
         "DROP TABLE #cohort_person;",
@@ -333,14 +352,21 @@ for (serverDbms in cdmTestDatabases) {
       snakeCaseToCamelCase = TRUE
     )
     expect_gt(nrow(directCohorts), 0)
+    if (startDate > entry2Dates[1]) {
+      expect_lt(nrow(directCohorts), nPeople)
+    }
     expect_true(all(c(
       "rowId", "subjectId", "targetId", "cohortStartDate",
       "daysFromObsStart", "daysToCohortEnd", "daysToObsEnd", "ageYear", "gender"
     ) %in% colnames(directCohorts)))
-    expect_true(all(directCohorts$daysFromObsStart >= 415))
+    expect_true(all(directCohorts$daysFromObsStart == 430))
     expect_true(all(directCohorts$ageYear >= 1))
     returnedDates <- toCdmDate(directCohorts$cohortStartDate)
     expect_true(all(returnedDates >= startDate & returnedDates < endDate))
+    daysToStudyEnd <- as.integer(endDate - returnedDates)
+    expect_equal(as.integer(directCohorts$daysToCohortEnd), pmin(15L, daysToStudyEnd))
+    expect_true(all(as.integer(directCohorts$daysToObsEnd) <= daysToStudyEnd))
+    expect_true(all(as.integer(directCohorts$daysToObsEnd) >= 1L))
 
     # GetOutcomes.sql: custom cohort table with multiple outcomeIds
     directOutcomes <- DatabaseConnector::renderTranslateQuerySql(
@@ -356,10 +382,19 @@ for (serverDbms in cdmTestDatabases) {
     )
     expect_gt(nrow(directOutcomes), 0)
     expect_setequal(unique(directOutcomes$outcomeId), c(2, 3))
+    expect_true(all(directOutcomes$rowId %in% directCohorts$rowId))
+    expect_true(all(directOutcomes$daysToEvent[directOutcomes$outcomeId == 2] == 5))
+    expect_true(all(directOutcomes$daysToEvent[directOutcomes$outcomeId == 3] %in% c(-80, -25, -15)))
 
     # GetOutcomes.sql: condition_era + concept_ancestor branch
     conditionOutcomeId <- findConditionEraOutcomeId(db)
-    if (!is.null(conditionOutcomeId)) {
+    if (is.null(conditionOutcomeId)) {
+      if (isTRUE(db$isLocal)) {
+        fail(paste("Expected non-empty condition_era on local Eunomia (", dbms, ")"))
+      } else {
+        message("No condition_era rows matched #cohort_person on ", dbms, "; skipping condition_era checks")
+      }
+    } else {
       condOutcomes <- DatabaseConnector::renderTranslateQuerySql(
         connection,
         readPlpSql("GetOutcomes.sql"),
@@ -373,38 +408,48 @@ for (serverDbms in cdmTestDatabases) {
       )
       expect_gt(nrow(condOutcomes), 0)
       expect_true(all(condOutcomes$outcomeId == conditionOutcomeId))
+      expect_true(all(condOutcomes$rowId %in% directCohorts$rowId))
     }
 
     # R/AdditionalCovariates.R: all four cohort covariate variants against #cohort_person
+    ageByRow <- stats::setNames(as.numeric(directCohorts$ageYear), as.character(directCohorts$rowId))
     covSettings <- buildCohortCovariateSettingsList(ohdsiSchema, cohortTable)
     for (variant in names(covSettings)) {
-      covData <- getCohortCovariateData(
-        connection = connection,
-        tempEmulationSchema = ohdsiSchema,
-        cdmDatabaseSchema = cdmSchema,
-        cdmVersion = "5",
-        cohortTable = "#cohort_person",
-        rowIdField = "row_id",
-        aggregated = FALSE,
-        cohortIds = -1,
-        covariateSettings = covSettings[[variant]]
-      )
-      covRows <- dplyr::collect(covData$covariates)
-      covRef <- dplyr::collect(covData$covariateRef)
-      Andromeda::close(covData)
+      local({
+        covData <- getCohortCovariateData(
+          connection = connection,
+          tempEmulationSchema = ohdsiSchema,
+          cdmDatabaseSchema = cdmSchema,
+          cdmVersion = "5",
+          cohortTable = "#cohort_person",
+          rowIdField = "row_id",
+          aggregated = FALSE,
+          cohortIds = -1,
+          covariateSettings = covSettings[[variant]]
+        )
+        withr::defer(Andromeda::close(covData))
+        covRows <- dplyr::collect(covData$covariates)
+        covRef <- dplyr::collect(covData$covariateRef)
 
-      expect_equal(nrow(covRows), nrow(directCohorts), label = paste(dbms, variant))
-      expect_equal(nrow(covRef), 1, label = paste(dbms, variant))
-      if (variant == "binary") {
-        expect_true(all(covRows$covariateValue == 1), label = paste(dbms, variant))
-      } else if (variant == "count") {
-        expect_true(all(covRows$covariateValue == 2), label = paste(dbms, variant))
-      } else if (variant == "age") {
-        expect_true(all(covRows$covariateValue >= 1), label = paste(dbms, variant))
-      } else if (variant == "lnAge") {
-        expect_true(all(is.finite(covRows$covariateValue)), label = paste(dbms, variant))
-        expect_true(all(covRows$covariateValue >= 0), label = paste(dbms, variant))
-      }
+        expect_equal(nrow(covRows), nrow(directCohorts), label = paste(dbms, variant))
+        expect_equal(nrow(covRef), 1, label = paste(dbms, variant))
+        expectedAge <- unname(ageByRow[as.character(covRows$rowId)])
+        if (variant == "binary") {
+          expect_true(all(covRows$covariateValue == 1), label = paste(dbms, variant))
+        } else if (variant == "count") {
+          # Entry at +350..351 is outside [-30, 0] of +430, so only 2 entries count
+          expect_true(all(covRows$covariateValue == 2), label = paste(dbms, variant))
+        } else if (variant == "age") {
+          expect_equal(as.numeric(covRows$covariateValue), expectedAge, label = paste(dbms, variant))
+        } else if (variant == "lnAge") {
+          expect_equal(
+            as.numeric(covRows$covariateValue),
+            log(expectedAge),
+            tolerance = 1e-5,
+            label = paste(dbms, variant)
+          )
+        }
+      })
     }
 
     # RemoveCohortTempTables.sql (TRUNCATE TABLE needs %NOTRIGGER on IRIS)
@@ -425,6 +470,7 @@ for (serverDbms in cdmTestDatabases) {
         reportOverallTime = FALSE
       )
     }
+    cohortPersonDropped <- TRUE
     # Close before getPlpData() so an idle connection doesn't time out on Spark
     DatabaseConnector::disconnect(connection)
 
@@ -485,23 +531,32 @@ for (serverDbms in cdmTestDatabases) {
     expect_true(all(plpFull$cohorts$daysFromObsStart >= 415))
     expect_setequal(unique(plpFull$outcomes$outcomeId), c(2, 3))
     covRefIds <- dplyr::collect(plpFull$covariateData$covariateRef)$covariateId
+    covIdsPresent <- unique(dplyr::collect(plpFull$covariateData$covariates)$covariateId)
+    analysisRef <- dplyr::collect(plpFull$covariateData$analysisRef)
     expectedCovIds <- vapply(covSettings, function(s) s$covariateId, numeric(1))
     expect_true(all(expectedCovIds %in% covRefIds))
+    expect_true(all(expectedCovIds %in% covIdsPresent))
+    expect_equal(anyDuplicated(analysisRef$analysisId), 0)
+    expect_equal(analysisRef$isBinary[analysisRef$analysisId == 456], "Y")
+    expect_equal(analysisRef$isBinary[analysisRef$analysisId == 1456], "N")
 
-    # 3. outcomeIds = -999 (skip outcome extraction)
+    # 3. outcomeIds = -999 (skip outcome extraction) + multi-entry sampleSize
+    #    (DENSE_RANK keeps both target entries for every sampled person)
     noOutcomeDetails <- baseDetails
     noOutcomeDetails$outcomeIds <- -999
+    noOutcomeSample <- min(20L, nPeople)
     plpNoOutcome <- getPlpData(
       databaseDetails = noOutcomeDetails,
       covariateSettings = ageOnly,
       restrictPlpDataSettings = createRestrictPlpDataSettings(
-        firstExposureOnly = TRUE,
-        sampleSize = min(20L, nPeople)
+        firstExposureOnly = FALSE,
+        sampleSize = noOutcomeSample
       )
     )
     withr::defer(Andromeda::close(plpNoOutcome$covariateData))
     expect_null(plpNoOutcome$outcomes)
-    expect_equal(nrow(plpNoOutcome$cohorts), min(20L, nPeople))
+    expect_equal(length(unique(plpNoOutcome$cohorts$subjectId)), noOutcomeSample)
+    expect_equal(nrow(plpNoOutcome$cohorts), 2L * noOutcomeSample)
 
     # 4. outcomeTable = "condition_era" end-to-end via getPlpData()
     if (!is.null(conditionOutcomeId)) {
