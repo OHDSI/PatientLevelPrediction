@@ -1,0 +1,66 @@
+{
+  "platforms": [
+    {
+      "dbms": "sqlite",
+      "scope": "local",
+      "enabled": true,
+      "notes": "Local Eunomia and simulated CDM; also runs on pull requests"
+    },
+    {
+      "dbms": "duckdb",
+      "scope": "local",
+      "enabled": true,
+      "notes": "Local Eunomia; also runs on pull requests"
+    },
+    {
+      "dbms": "postgresql",
+      "scope": "server",
+      "enabled": true,
+      "notes": "OHDSI test server"
+    },
+    {
+      "dbms": "sql server",
+      "scope": "server",
+      "enabled": true,
+      "notes": "OHDSI test server"
+    },
+    {
+      "dbms": "oracle",
+      "scope": "server",
+      "enabled": true,
+      "notes": "OHDSI test server"
+    },
+    {
+      "dbms": "redshift",
+      "scope": "server",
+      "enabled": true,
+      "notes": "OHDSI test server"
+    },
+    {
+      "dbms": "spark",
+      "scope": "server",
+      "enabled": true,
+      "notes": "OHDSI test server"
+    },
+    {
+      "dbms": "iris",
+      "scope": "server",
+      "enabled": true,
+      "notes": "Direct SQL and cohort covariate tests only; FeatureExtraction TRUNCATE TABLE needs %NOTRIGGER privilege the test account lacks"
+    },
+    {
+      "dbms": "bigquery",
+      "scope": "server",
+      "enabled": false,
+      "disabledSince": "2026-12-09",
+      "reason": "OHDSI service account returns 400 invalid_grant (Invalid JWT Signature) since 2026-11-19"
+    },
+    {
+      "dbms": "snowflake",
+      "scope": "server",
+      "enabled": false,
+      "disabledSince": "2026-11-02",
+      "reason": "OHDSI test account requires MFA and cannot log in with password (see DatabaseConnector@849dc8dc)"
+    }
+  ]
+}

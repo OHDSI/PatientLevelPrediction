@@ -1,25 +1,102 @@
-# Runs tests/testthat/test-sampleSize.R on the OHDSI test databases, one job per
+# Runs PLP's CDM database tests on the OHDSI test databases, one job per
 # database, without R CMD check or tests/testthat/setup.R.
+#
+# Enabled/disabled platforms and reasons are tracked in
+# .github/database-platforms.json (see tests/README.md for the process).
 on:
   push:
     paths:
       - 'inst/sql/sql_server/CreateCohorts.sql'
+      - 'inst/sql/sql_server/GetCohorts.sql'
+      - 'inst/sql/sql_server/GetOutcomes.sql'
+      - 'inst/sql/sql_server/RemoveCohortTempTables.sql'
       - 'R/ExtractData.R'
+      - 'R/AdditionalCovariates.R'
+      - 'tests/testthat/helper-databaseServers.R'
       - 'tests/testthat/test-sampleSize.R'
+      - 'tests/testthat/test-databaseCdm.R'
+      - '.github/database-platforms.json'
       - '.github/workflows/database-tests.yaml'
   # Pull requests, also from forks without the secrets, test the local databases
   pull_request:
     paths:
       - 'inst/sql/sql_server/CreateCohorts.sql'
+      - 'inst/sql/sql_server/GetCohorts.sql'
+      - 'inst/sql/sql_server/GetOutcomes.sql'
+      - 'inst/sql/sql_server/RemoveCohortTempTables.sql'
       - 'R/ExtractData.R'
+      - 'R/AdditionalCovariates.R'
+      - 'tests/testthat/helper-databaseServers.R'
       - 'tests/testthat/test-sampleSize.R'
+      - 'tests/testthat/test-databaseCdm.R'
+      - '.github/database-platforms.json'
       - '.github/workflows/database-tests.yaml'
   workflow_dispatch:
+    inputs:
+      database:
+        description: 'Platforms to test ("enabled", "all", or a single DBMS to probe)'
+        required: true
+        default: 'enabled'
+        type: choice
+        options:
+          - enabled
+          - all
+          - sqlite
+          - duckdb
+          - postgresql
+          - sql server
+          - oracle
+          - redshift
+          - spark
+          - iris
+          - bigquery
+          - snowflake
 
 name: Database tests
 
 jobs:
+  select-databases:
+    runs-on: ubuntu-24.04
+    outputs:
+      databases: ${{ steps.select.outputs.databases }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select databases from .github/database-platforms.json
+        id: select
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DISPATCH_DB: ${{ inputs.database }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            selected=$(jq -c '[.platforms[] | select(.enabled and .scope == "local") | .dbms]' .github/database-platforms.json)
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$DISPATCH_DB" = "all" ]; then
+            selected=$(jq -c '[.platforms[].dbms]' .github/database-platforms.json)
+          elif [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$DISPATCH_DB" ] && [ "$DISPATCH_DB" != "enabled" ]; then
+            selected=$(jq -c --arg db "$DISPATCH_DB" '[.platforms[] | select(.dbms == $db) | .dbms]' .github/database-platforms.json)
+          else
+            selected=$(jq -c '[.platforms[] | select(.enabled) | .dbms]' .github/database-platforms.json)
+          fi
+
+          if [ "$selected" = "[]" ]; then
+            echo "No matching databases selected." >&2
+            exit 1
+          fi
+
+          echo "databases=$selected" >> "$GITHUB_OUTPUT"
+
+          {
+            echo "## Database test platform status"
+            echo ""
+            echo "Selected for this run (\`$EVENT_NAME\`): \`$selected\`"
+            echo ""
+            echo "| Platform | Scope | Status | Disabled since | Notes / Reason |"
+            echo "|---|---|---|---|---|"
+            jq -r '.platforms[] | "| \(.dbms) | \(.scope) | \(if .enabled then "enabled" else "disabled" end) | \(.disabledSince // "-") | \(.reason // .notes // "-") |"' .github/database-platforms.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
   database-tests:
+    needs: select-databases
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     name: ${{ matrix.database }}
@@ -27,10 +104,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Add snowflake back when the test account works without a password login.
-        # It fails with "Multi-factor authentication is required for this account",
-        # and DatabaseConnector disabled its Snowflake tests for this too (849dc8dc).
-        database: ${{ github.event_name == 'pull_request' && fromJSON('["sqlite", "duckdb"]') || fromJSON('["sqlite", "duckdb", "oracle", "postgresql", "sql server", "redshift", "spark", "iris", "bigquery"]') }}
+        database: ${{ fromJSON(needs.select-databases.outputs.databases) }}
 
     env:
       GITHUB_PAT: ${{ secrets.GH_TOKEN }}
@@ -90,7 +164,7 @@ jobs:
         with:
           cache: always
           dependencies: '"hard"'
-          extra-packages: any::testthat, any::withr, any::curl, any::Eunomia, any::duckdb, local::.
+          extra-packages: any::testthat, any::withr, any::curl, any::Eunomia, any::RSQLite, any::duckdb, local::.
 
       - name: Prepare folders
         run: mkdir -p "$DATABASECONNECTOR_JAR_FOLDER" "$EUNOMIA_DATA_FOLDER"
@@ -101,7 +175,14 @@ jobs:
           # A folder of its own, because setup.R in tests/testthat fits models
           testFolder <- file.path(Sys.getenv("RUNNER_TEMP"), "databaseTests")
           dir.create(testFolder)
-          file.copy("tests/testthat/test-sampleSize.R", testFolder)
+          file.copy(
+            c(
+              "tests/testthat/helper-databaseServers.R",
+              "tests/testthat/test-sampleSize.R",
+              "tests/testthat/test-databaseCdm.R"
+            ),
+            testFolder
+          )
           library(PatientLevelPrediction)
           testthat::test_dir(testFolder, reporter = "summary", stop_on_failure = TRUE)
 
