@@ -89,7 +89,7 @@ workflow):
 
 ```r
 library(PatientLevelPrediction)
-Sys.setenv(PLP_TEST_DATABASE = "duckdb")
+Sys.setenv(PLP_TEST_DATABASE = "duckdb", TESTTHAT_EDITION = "3")
 td <- tempfile("databaseTests")
 dir.create(td)
 file.copy(

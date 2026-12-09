@@ -243,7 +243,7 @@ findConditionEraOutcomeId <- function(db) {
   if (nrow(res) == 0 || is.na(res[[1]][1])) {
     return(NULL)
   }
-  as.numeric(res[[1]][1])
+  as.integer(res[[1]][1])
 }
 
 buildCohortCovariateSettingsList <- function(ohdsiSchema, cohortTable) {
@@ -351,7 +351,8 @@ for (serverDbms in names(databaseServers)) {
       tempEmulationSchema = ohdsiSchema,
       snakeCaseToCamelCase = TRUE
     )
-    expect_gt(nrow(directCohorts), 0)
+    expectedWindowCount <- sum(entry2Dates >= startDate & entry2Dates < endDate)
+    expect_equal(nrow(directCohorts), expectedWindowCount)
     if (startDate > entry2Dates[1]) {
       expect_lt(nrow(directCohorts), nPeople)
     }
@@ -384,7 +385,10 @@ for (serverDbms in names(databaseServers)) {
     expect_setequal(unique(directOutcomes$outcomeId), c(2, 3))
     expect_true(all(directOutcomes$rowId %in% directCohorts$rowId))
     expect_true(all(directOutcomes$daysToEvent[directOutcomes$outcomeId == 2] == 5))
-    expect_true(all(directOutcomes$daysToEvent[directOutcomes$outcomeId == 3] %in% c(-80, -25, -15)))
+    expect_setequal(
+      unique(directOutcomes$daysToEvent[directOutcomes$outcomeId == 3]),
+      c(-80, -25, -15)
+    )
 
     # GetOutcomes.sql: condition_era + concept_ancestor branch
     conditionOutcomeId <- findConditionEraOutcomeId(db)

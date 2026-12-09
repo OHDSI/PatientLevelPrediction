@@ -116,12 +116,18 @@ ensureJdbcDriverDownloaded <- function(dbms) {
 }
 
 # Masks derived secret values (e.g. URL-decoded passwords or substituted
-# connection strings) in GitHub Actions logs.
+# connection strings) in GitHub Actions logs. The leading newline guarantees
+# column-0 command parsing even after testthat's SummaryReporter prints partial
+# lines without a trailing newline, and flush() ensures masking takes effect
+# before any subsequent stderr output.
 maskGitHubSecret <- function(value) {
   if (identical(Sys.getenv("GITHUB_ACTIONS"), "true") &&
     is.character(value) && length(value) == 1L && nzchar(value)) {
-    clean <- gsub("[\r\n]+", " ", value)
-    cat("::add-mask::", clean, "\n", sep = "")
+    escaped <- gsub("%", "%25", value, fixed = TRUE)
+    escaped <- gsub("\r", "%0D", escaped, fixed = TRUE)
+    escaped <- gsub("\n", "%0A", escaped, fixed = TRUE)
+    cat("\n::add-mask::", escaped, "\n", sep = "")
+    flush(stdout())
   }
   invisible(NULL)
 }
@@ -139,7 +145,10 @@ disconnectTestDatabase <- function(db) {
   if (!is.null(db) && isTRUE(db$state$open)) {
     db$state$open <- FALSE
     if (isTRUE(tryCatch(DatabaseConnector::dbIsValid(db$connection), error = function(e) FALSE))) {
-      DatabaseConnector::disconnect(db$connection)
+      tryCatch(
+        DatabaseConnector::disconnect(db$connection),
+        error = function(e) warning("Disconnect failed: ", conditionMessage(e), call. = FALSE)
+      )
     }
   }
   invisible(NULL)
@@ -253,6 +262,8 @@ connectTestDatabase <- function(dbms, env = parent.frame()) {
 
 # Registers a DROP TABLE cleanup on a fresh connection once a test table exists,
 # so cleanup succeeds even if the test closes the main connection early.
+# Uses tryCatch(finally = ...) rather than on.exit(), because withr::defer()
+# evaluates its expression in deferDropTestTable()'s already-exited frame.
 # Local SQLite/DuckDB databases live in a temp file unlinked by connectTestDatabase().
 deferDropTestTable <- function(db, table, env = parent.frame()) {
   if (isTRUE(db$isLocal)) {
@@ -264,16 +275,15 @@ deferDropTestTable <- function(db, table, env = parent.frame()) {
     tryCatch(
       {
         cleanupConnection <- DatabaseConnector::connect(connectionDetails)
-        on.exit(
-          tryCatch(DatabaseConnector::disconnect(cleanupConnection), error = function(e) NULL),
-          add = TRUE
-        )
-        executeCleanupSql(
-          cleanupConnection,
-          "DROP TABLE @schema.@table;",
-          schema = schema,
-          table = table,
-          tempEmulationSchema = schema
+        tryCatch(
+          executeCleanupSql(
+            cleanupConnection,
+            "DROP TABLE @schema.@table;",
+            schema = schema,
+            table = table,
+            tempEmulationSchema = schema
+          ),
+          finally = tryCatch(DatabaseConnector::disconnect(cleanupConnection), error = function(e) NULL)
         )
       },
       error = function(e) warning("Cleanup failed: ", conditionMessage(e), call. = FALSE)
