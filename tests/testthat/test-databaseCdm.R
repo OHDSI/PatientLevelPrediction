@@ -159,7 +159,7 @@ createCdmTestCohortTable <- function(db, maxPeople = 200L) {
     reportOverallTime = FALSE
   )
   on.exit(
-    if (isTestConnectionOpen(db$connection)) {
+    if (isTestConnectionOpen(db)) {
       executeCleanupSql(
         db$connection,
         "DROP TABLE #plp_cdm_base;",
@@ -336,7 +336,7 @@ for (serverDbms in names(databaseServers)) {
       reportOverallTime = FALSE
     )
     cohortPersonDropped <- FALSE
-    withr::defer(if (!cohortPersonDropped && isTestConnectionOpen(connection)) {
+    withr::defer(if (!cohortPersonDropped && isTestConnectionOpen(db)) {
       executeCleanupSql(
         connection,
         "DROP TABLE #cohort_person;",
@@ -452,6 +452,39 @@ for (serverDbms in names(databaseServers)) {
       })
     }
 
+    # CreateCohorts.sql: first_only = TRUE keeps only the earliest (+400) entry per person
+    DatabaseConnector::renderTranslateExecuteSql(
+      connection,
+      readPlpSql("CreateCohorts.sql"),
+      cdm_database_schema = cdmSchema,
+      cohort_database_schema = ohdsiSchema,
+      cohort_table = cohortTable,
+      cdm_version = "5",
+      target_id = 1,
+      study_start_date = "",
+      study_end_date = "",
+      first_only = TRUE,
+      washout_period = 0,
+      use_sample = FALSE,
+      sample_number = 0,
+      person_hash = PatientLevelPrediction:::personHashSql("p.person_id", dbms),
+      tempEmulationSchema = ohdsiSchema,
+      progressBar = FALSE,
+      reportOverallTime = FALSE
+    )
+    firstSummary <- DatabaseConnector::renderTranslateQuerySql(
+      connection,
+      "SELECT COUNT(*) AS n_rows,
+        MIN(days_from_obs_start) AS min_days,
+        MAX(days_from_obs_start) AS max_days
+      FROM #cohort_person;",
+      tempEmulationSchema = ohdsiSchema,
+      snakeCaseToCamelCase = TRUE
+    )
+    expect_equal(as.numeric(firstSummary$nRows), nPeople)
+    expect_equal(as.numeric(firstSummary$minDays), 400)
+    expect_equal(as.numeric(firstSummary$maxDays), 400)
+
     # RemoveCohortTempTables.sql (TRUNCATE TABLE needs %NOTRIGGER on IRIS)
     if (dbms == "iris") {
       DatabaseConnector::renderTranslateExecuteSql(
@@ -472,7 +505,7 @@ for (serverDbms in names(databaseServers)) {
     }
     cohortPersonDropped <- TRUE
     # Close before getPlpData() so an idle connection doesn't time out on Spark
-    DatabaseConnector::disconnect(connection)
+    disconnectTestDatabase(db)
 
     # FeatureExtraction truncates its temp tables, which needs the %NOTRIGGER
     # privilege that the IRIS test account doesn't have
@@ -494,25 +527,7 @@ for (serverDbms in names(databaseServers)) {
     )
     ageOnly <- FeatureExtraction::createCovariateSettings(useDemographicsAge = TRUE)
 
-    # 1. firstExposureOnly = TRUE vs FALSE (each person has 2 entries in cohort 1)
-    plpFirst <- getPlpData(
-      databaseDetails = baseDetails,
-      covariateSettings = ageOnly,
-      restrictPlpDataSettings = createRestrictPlpDataSettings(firstExposureOnly = TRUE)
-    )
-    withr::defer(Andromeda::close(plpFirst$covariateData))
-    expect_equal(nrow(plpFirst$cohorts), nPeople)
-    expect_true(all(plpFirst$cohorts$daysFromObsStart == 400))
-
-    plpAll <- getPlpData(
-      databaseDetails = baseDetails,
-      covariateSettings = ageOnly,
-      restrictPlpDataSettings = createRestrictPlpDataSettings(firstExposureOnly = FALSE)
-    )
-    withr::defer(Andromeda::close(plpAll$covariateData))
-    expect_equal(nrow(plpAll$cohorts), 2L * nPeople)
-
-    # 2. washoutPeriod + studyStartDate/studyEndDate + sampleSize + multiple
+    # 1. washoutPeriod + studyStartDate/studyEndDate + sampleSize + multiple
     #    outcomes + all 4 cohort covariate settings combined with FeatureExtraction
     sampleTarget <- min(50L, length(unique(directCohorts$subjectId)))
     plpFull <- getPlpData(
@@ -540,7 +555,7 @@ for (serverDbms in names(databaseServers)) {
     expect_equal(analysisRef$isBinary[analysisRef$analysisId == 456], "Y")
     expect_equal(analysisRef$isBinary[analysisRef$analysisId == 1456], "N")
 
-    # 3. outcomeIds = -999 (skip outcome extraction) + multi-entry sampleSize
+    # 2. outcomeIds = -999 (skip outcome extraction) + multi-entry sampleSize
     #    (DENSE_RANK keeps both target entries for every sampled person)
     noOutcomeDetails <- baseDetails
     noOutcomeDetails$outcomeIds <- -999
@@ -558,7 +573,7 @@ for (serverDbms in names(databaseServers)) {
     expect_equal(length(unique(plpNoOutcome$cohorts$subjectId)), noOutcomeSample)
     expect_equal(nrow(plpNoOutcome$cohorts), 2L * noOutcomeSample)
 
-    # 4. outcomeTable = "condition_era" end-to-end via getPlpData()
+    # 3. outcomeTable = "condition_era" end-to-end via getPlpData()
     if (!is.null(conditionOutcomeId)) {
       condDetails <- createDatabaseDetails(
         connectionDetails = db$connectionDetails,

@@ -290,7 +290,7 @@ for (serverDbms in setdiff(names(databaseServers), "sqlite")) {
     # On Oracle, BigQuery, Spark and IRIS this temp table is a real table in the
     # schema; dropped below, or here if the test stops before that
     cohortPersonDropped <- FALSE
-    withr::defer(if (!cohortPersonDropped && isTestConnectionOpen(connection)) {
+    withr::defer(if (!cohortPersonDropped && isTestConnectionOpen(db)) {
       executeCleanupSql(connection, "DROP TABLE #cohort_person;", tempEmulationSchema = ohdsiSchema)
     })
     nPersons <- DatabaseConnector::renderTranslateQuerySql(
@@ -308,7 +308,7 @@ for (serverDbms in setdiff(names(databaseServers), "sqlite")) {
     )
     cohortPersonDropped <- TRUE
     # An idle connection can time out during the slow extractions on Spark
-    DatabaseConnector::disconnect(connection)
+    disconnectTestDatabase(db)
 
     # FeatureExtraction truncates its temp tables, which needs the %NOTRIGGER
     # privilege that the IRIS test account doesn't have

@@ -127,22 +127,22 @@ maskGitHubSecret <- function(value) {
 }
 
 # DatabaseConnector::dbIsValid() on JDBC connections only checks for a non-null
-# Java reference and stays TRUE after disconnect(), so also check isClosed().
-isTestConnectionOpen <- function(connection) {
-  if (is.null(connection)) {
-    return(FALSE)
-  }
-  if (methods::is(connection, "DatabaseConnectorJdbcConnection")) {
-    jConn <- connection@jConnection
-    if (rJava::is.jnull(jConn)) {
-      return(FALSE)
+# Java reference and stays TRUE after disconnect(). Track open state in a small
+# mutable environment on `db` so deferred cleanups never run on closed JDBC
+# connections (and without calling rJava directly, keeping R CMD check clean).
+isTestConnectionOpen <- function(db) {
+  !is.null(db) && isTRUE(db$state$open) &&
+    isTRUE(tryCatch(DatabaseConnector::dbIsValid(db$connection), error = function(e) FALSE))
+}
+
+disconnectTestDatabase <- function(db) {
+  if (!is.null(db) && isTRUE(db$state$open)) {
+    db$state$open <- FALSE
+    if (isTRUE(tryCatch(DatabaseConnector::dbIsValid(db$connection), error = function(e) FALSE))) {
+      DatabaseConnector::disconnect(db$connection)
     }
-    return(!isTRUE(tryCatch(
-      rJava::.jcall(jConn, "Z", "isClosed"),
-      error = function(e) TRUE
-    )))
   }
-  isTRUE(tryCatch(DatabaseConnector::dbIsValid(connection), error = function(e) FALSE))
+  invisible(NULL)
 }
 
 createServerConnectionDetails <- function(dbms, env = parent.frame()) {
@@ -236,21 +236,19 @@ connectTestDatabase <- function(dbms, env = parent.frame()) {
 
   connectionDetails <- createServerConnectionDetails(dbms, env = env)
   connection <- DatabaseConnector::connect(connectionDetails)
-  withr::defer(
-    if (isTestConnectionOpen(connection)) {
-      DatabaseConnector::disconnect(connection)
-    },
-    envir = env
-  )
-
-  list(
+  state <- new.env(parent = emptyenv())
+  state$open <- TRUE
+  db <- list(
     dbms = dbms,
     isLocal = isLocal,
     cdmSchema = cdmSchema,
     ohdsiSchema = ohdsiSchema,
     connectionDetails = connectionDetails,
-    connection = connection
+    connection = connection,
+    state = state
   )
+  withr::defer(disconnectTestDatabase(db), envir = env)
+  db
 }
 
 # Registers a DROP TABLE cleanup on a fresh connection once a test table exists,
@@ -267,9 +265,7 @@ deferDropTestTable <- function(db, table, env = parent.frame()) {
       {
         cleanupConnection <- DatabaseConnector::connect(connectionDetails)
         on.exit(
-          if (isTestConnectionOpen(cleanupConnection)) {
-            DatabaseConnector::disconnect(cleanupConnection)
-          },
+          tryCatch(DatabaseConnector::disconnect(cleanupConnection), error = function(e) NULL),
           add = TRUE
         )
         executeCleanupSql(

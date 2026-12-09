@@ -43,17 +43,17 @@
       "notes": "OHDSI test server"
     },
     {
-      "dbms": "iris",
+      "dbms": "bigquery",
       "scope": "server",
       "enabled": true,
-      "notes": "Direct SQL and cohort covariate tests only; FeatureExtraction TRUNCATE TABLE needs %NOTRIGGER privilege the test account lacks"
+      "notes": "OHDSI test server"
     },
     {
-      "dbms": "bigquery",
+      "dbms": "iris",
       "scope": "server",
       "enabled": false,
       "disabledSince": "2026-12-09",
-      "reason": "OHDSI service account returns 400 invalid_grant (Invalid JWT Signature) since 2026-11-19"
+      "reason": "OHDSI test server drops connections with SocketException: Connection reset (verified on develop and PR #722)"
     },
     {
       "dbms": "snowflake",
