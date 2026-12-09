@@ -44,7 +44,13 @@ createRestrictPlpDataSettings(
 
 - sampleSize:
 
-  If not NULL, the number of people to sample from the target cohort
+  If not NULL, the number of people to sample from the target cohort.
+  People are chosen by a fixed hash of their person ID, so the same
+  settings give the same people and a smaller sample is part of a larger
+  one. All entries of a sampled person are kept, so with
+  `firstExposureOnly = FALSE` there can be more rows than `sampleSize`.
+  The sample is taken before `createStudyPopulation` is applied, so the
+  final population can be smaller.
 
 ## Value
 

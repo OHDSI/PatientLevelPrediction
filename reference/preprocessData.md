@@ -49,7 +49,7 @@ plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
 #> Generating covariates
 #> Generating cohorts
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/Rtmp7KwxJC/duckdb
+#> ℹ /tmp/RtmpYBBaOL/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -66,7 +66,7 @@ preProcessedData <- preprocessData(plpData$covariateData, createPreprocessSettin
 # check age is normalized by max value
 preProcessedData$covariates %>% dplyr::filter(.data$covariateId == 1002)
 #> # A query:  ?? x 3
-#> # Database: DuckDB 2.0.1 [unknown@Linux 7.0.0-1018-aws:R 4.6.2//tmp/Rtmp7KwxJC/file1ef83a324ccb.duckdb]
+#> # Database: DuckDB 2.0.1 [unknown@Linux 7.0.0-1018-aws:R 4.6.2//tmp/RtmpYBBaOL/file22936cad3497.duckdb]
 #>    rowId covariateId covariateValue
 #>    <int>       <dbl>          <dbl>
 #>  1     1        1002          0.660

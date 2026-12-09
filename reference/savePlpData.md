@@ -43,12 +43,12 @@ plpData <- simulatePlpData(simulationProfile, n = 500, seed = 42)
 saveLoc <- file.path(tempdir(), "savePlpData")
 savePlpData(plpData, saveLoc)
 dir(saveLoc, full.names = TRUE)
-#> [1] "/tmp/Rtmp7KwxJC/savePlpData/cohorts.rds"        
-#> [2] "/tmp/Rtmp7KwxJC/savePlpData/covariates"         
-#> [3] "/tmp/Rtmp7KwxJC/savePlpData/metaData.rds"       
-#> [4] "/tmp/Rtmp7KwxJC/savePlpData/outcomes.rds"       
-#> [5] "/tmp/Rtmp7KwxJC/savePlpData/simulationTruth.rds"
-#> [6] "/tmp/Rtmp7KwxJC/savePlpData/timeRef.rds"        
+#> [1] "/tmp/RtmpYBBaOL/savePlpData/cohorts.rds"        
+#> [2] "/tmp/RtmpYBBaOL/savePlpData/covariates"         
+#> [3] "/tmp/RtmpYBBaOL/savePlpData/metaData.rds"       
+#> [4] "/tmp/RtmpYBBaOL/savePlpData/outcomes.rds"       
+#> [5] "/tmp/RtmpYBBaOL/savePlpData/simulationTruth.rds"
+#> [6] "/tmp/RtmpYBBaOL/savePlpData/timeRef.rds"        
 
 # clean up
 unlink(saveLoc, recursive = TRUE)

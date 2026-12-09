@@ -103,7 +103,14 @@ but can already be done here for efficiency reasons.</p></dd>
 
 
 <dt id="arg-samplesize">sampleSize<a class="anchor" aria-label="anchor" href="#arg-samplesize"></a></dt>
-<dd><p>If not NULL, the number of people to sample from the target cohort</p></dd>
+<dd><p>If not NULL, the number of people to sample from the target cohort.
+People are chosen by a fixed hash of their person ID, so the same
+settings give the same people and a smaller sample is part of a
+larger one. All entries of a sampled person are kept, so with
+<code>firstExposureOnly = FALSE</code> there can be more rows than
+<code>sampleSize</code>. The sample is taken before
+<code>createStudyPopulation</code> is applied, so the final population
+can be smaller.</p></dd>
 
 </dl></div>
     <div class="section level2">
