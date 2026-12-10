@@ -43,3 +43,62 @@ devtools::test(filter = "featureEngineering")
 When the tests fail on CI, the workflow runs them again in one process, so the
 job log has that output. Coverage (`covr`) runs the tests in one process, as
 code run in parallel processes would not be counted.
+
+## Database tests
+
+PLP's CDM-facing SQL (`CreateCohorts.sql`, `GetCohorts.sql`, `GetOutcomes.sql`,
+`RemoveCohortTempTables.sql`, `R/ExtractData.R`, and `R/AdditionalCovariates.R`)
+is tested across supported DBMS platforms by `.github/workflows/database-tests.yaml`,
+running `tests/testthat/test-sampleSize.R` and `tests/testthat/test-databaseCdm.R`
+with shared server helpers in `tests/testthat/helper-databaseServers.R`.
+
+The workflow runs one job per database (JDBC drivers share a JVM and loading
+some drivers after others can crash R):
+
+- **Pull requests** touching CDM SQL/R or test files run the local databases
+  (`sqlite`, `duckdb`), which need no secrets and work for forks.
+- **Pushes** touching those files run every enabled platform in
+  `.github/database-platforms.json`.
+- **Manual runs** (`Actions -> Database tests -> Run workflow`) accept a
+  `database` input: `enabled` (default), `all` (including disabled platforms),
+  or any single platform name.
+
+### Tracking and toggling database platforms
+
+OHDSI test servers occasionally break for infrastructure or credential reasons
+(for example, expired service keys or MFA changes). `.github/database-platforms.json`
+is the single source of truth for which platforms are enabled, and the
+`select-databases` job prints the full platform status table in every workflow
+run's GitHub Actions summary so disabled platforms stay visible.
+
+- **Disable a broken platform:** set `"enabled": false` and add
+  `"disabledSince"` (YYYY-MM-DD) and `"reason"` (error + date/issue reference)
+  in `.github/database-platforms.json`. Keep the secrets and test code in place
+  so it stays ready to probe.
+- **Probe a disabled platform:** run `Actions -> Database tests -> Run workflow`
+  with `database` set to that platform (or `all`) — this runs it without editing
+  code or re-enabling CI.
+- **Re-enable a platform:** once a probe passes, set `"enabled": true` and
+  remove `"disabledSince"` / `"reason"` in `.github/database-platforms.json`.
+
+### Running locally
+
+To run a local platform (`sqlite` or `duckdb`) without triggering `setup.R`
+model fitting, copy the test files to a temporary directory (mirroring the
+workflow):
+
+```r
+library(PatientLevelPrediction)
+Sys.setenv(PLP_TEST_DATABASE = "duckdb", TESTTHAT_EDITION = "3")
+td <- tempfile("databaseTests")
+dir.create(td)
+file.copy(
+  c("tests/testthat/helper-databaseServers.R", "tests/testthat/test-databaseCdm.R"),
+  td
+)
+testthat::test_dir(td)
+```
+
+(Running `testthat::test_file("tests/testthat/test-databaseCdm.R")` directly
+still sources `tests/testthat/setup.R`, which fits fixtures when
+`NOT_CRAN="true"`.)

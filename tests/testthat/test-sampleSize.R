@@ -24,9 +24,11 @@ ageCovariateSettings <- function() {
 # Replaces person, observation_period and cohort in a copy of Eunomia, because
 # Eunomia is too small to measure bias and has one entry per person. Index dates
 # are uniform over 2005-2020 and person IDs are sequential.
-createSamplingCdm <- function(nPersons = 20000L, maxEntriesPerPerson = 1L) {
+createSamplingCdm <- function(nPersons = 20000L, maxEntriesPerPerson = 1L, env = parent.frame()) {
+  dbFile <- tempfile(fileext = ".sqlite")
+  withr::defer(unlink(dbFile, force = TRUE), envir = env)
   connectionDetails <- Eunomia::getEunomiaConnectionDetails(
-    databaseFile = tempfile(fileext = ".sqlite")
+    databaseFile = dbFile
   )
   connection <- DatabaseConnector::connect(connectionDetails)
   on.exit(DatabaseConnector::disconnect(connection))
@@ -96,6 +98,7 @@ extractCohorts <- function(databaseDetails, ...) {
     covariateSettings = ageCovariateSettings(),
     restrictPlpDataSettings = createRestrictPlpDataSettings(...)
   )
+  on.exit(Andromeda::close(plpData$covariateData), add = TRUE)
   plpData$cohorts
 }
 
@@ -126,14 +129,6 @@ expectExactPersonHashes <- function(connection, cdmSchema, dbms) {
   expect_equal(unname(vapply(hashes, as.numeric, 0)), expected)
 }
 
-# In .github/workflows/database-tests.yaml, each job tests one database
-skip_if_testing_another_database <- function() {
-  skip_if(
-    !Sys.getenv("PLP_TEST_DATABASE") %in% c("", "sqlite"),
-    "Only tested on SQLite"
-  )
-}
-
 topYearShare <- function(cohorts) {
   years <- format(as.Date(cohorts$cohortStartDate), "%Y")
   max(table(years)) / length(years)
@@ -141,8 +136,9 @@ topYearShare <- function(cohorts) {
 
 test_that("sampleSize is representative of the target cohort", {
   skip_if_testing_another_database()
-  skip_if_offline()
   skip_if_not_installed("Eunomia")
+  skip_if_not_installed("curl")
+  skip_if_offline()
   cdm <- createSamplingCdm()
 
   # The limits are well above what a random sample of this size would give.
@@ -171,9 +167,14 @@ test_that("sampleSize is representative of the target cohort", {
 
 test_that("person hash has exact values in SQL", {
   skip_if_testing_another_database()
-  skip_if_offline()
   skip_if_not_installed("Eunomia")
-  connection <- DatabaseConnector::connect(Eunomia::getEunomiaConnectionDetails())
+  skip_if_not_installed("curl")
+  skip_if_offline()
+  dbFile <- tempfile(fileext = ".sqlite")
+  withr::defer(unlink(dbFile, force = TRUE))
+  connection <- DatabaseConnector::connect(
+    Eunomia::getEunomiaConnectionDetails(databaseFile = dbFile)
+  )
   withr::defer(DatabaseConnector::disconnect(connection))
 
   expectExactPersonHashes(connection, "main", "sqlite")
@@ -195,8 +196,9 @@ test_that("person hash translates to all dialects", {
 
 test_that("sampleSize counts people and keeps all their entries", {
   skip_if_testing_another_database()
-  skip_if_offline()
   skip_if_not_installed("Eunomia")
+  skip_if_not_installed("curl")
+  skip_if_offline()
   cdm <- createSamplingCdm(nPersons = 5000L, maxEntriesPerPerson = 3L)
 
   sampled <- extractCohorts(cdm$databaseDetails, sampleSize = 200)
@@ -209,8 +211,9 @@ test_that("sampleSize counts people and keeps all their entries", {
 
 test_that("sampleSize is deterministic and smaller samples are nested", {
   skip_if_testing_another_database()
-  skip_if_offline()
   skip_if_not_installed("Eunomia")
+  skip_if_not_installed("curl")
+  skip_if_offline()
   cdm <- createSamplingCdm(nPersons = 2000L)
 
   small <- extractCohorts(cdm$databaseDetails, sampleSize = 100)
@@ -221,134 +224,21 @@ test_that("sampleSize is deterministic and smaller samples are nested", {
   expect_true(all(small$subjectId %in% large$subjectId))
 })
 
-# The database servers are reached through the OHDSI organization secrets. These
-# tests only run in .github/workflows/database-tests.yaml, which is much faster
-# than the full check because it skips R CMD check and tests/testthat/setup.R.
-# Each database needs an R process of its own: JDBC drivers share one JVM, and
-# loading the Snowflake driver after others crashed R.
-databaseServers <- list(
-  "oracle" = list(prefix = "CDM5_ORACLE", connection = "SERVER"),
-  "postgresql" = list(prefix = "CDM5_POSTGRESQL", connection = "SERVER"),
-  "sql server" = list(prefix = "CDM5_SQL_SERVER", connection = "SERVER"),
-  "redshift" = list(prefix = "CDM5_REDSHIFT", connection = "SERVER"),
-  "spark" = list(prefix = "CDM5_SPARK", connection = "CONNECTION_STRING"),
-  "snowflake" = list(
-    prefix = "CDM_SNOWFLAKE",
-    connection = "CONNECTION_STRING",
-    cdmSchema = "CDM53_SCHEMA"
-  ),
-  "iris" = list(prefix = "CDM_IRIS", connection = "CONNECTION_STRING"),
-  "bigquery" = list(prefix = "CDM_BIG_QUERY", connection = "CONNECTION_STRING"),
-  "duckdb" = list(local = TRUE)
-)
-
-serverSetting <- function(dbms, name) {
-  Sys.getenv(paste(databaseServers[[dbms]]$prefix, name, sep = "_"))
-}
-
-serverCdmSchema <- function(dbms) {
-  schema <- databaseServers[[dbms]]$cdmSchema
-  serverSetting(dbms, if (is.null(schema)) "CDM_SCHEMA" else schema)
-}
-
-serverIsAvailable <- function(dbms) {
-  if (Sys.getenv("PLP_TEST_DATABASE") != dbms) {
-    return(FALSE)
-  }
-  server <- databaseServers[[dbms]]
-  if (isTRUE(server$local)) {
-    return(requireNamespace(dbms, quietly = TRUE))
-  }
-  credentials <- if (dbms == "bigquery") "KEY_FILE" else c("USER", "PASSWORD")
-  settings <- c(server$connection, "OHDSI_SCHEMA", credentials)
-  nzchar(serverCdmSchema(dbms)) &&
-    all(vapply(settings, function(name) nzchar(serverSetting(dbms, name)), TRUE))
-}
-
-createServerConnectionDetails <- function(dbms) {
-  if (isTRUE(databaseServers[[dbms]]$local)) {
-    return(Eunomia::getEunomiaConnectionDetails(
-      databaseFile = tempfile(fileext = ".duckdb"),
-      dbms = dbms
-    ))
-  }
-  DatabaseConnector::downloadJdbcDrivers(dbms)
-  if (dbms == "bigquery") {
-    keyFile <- tempfile(fileext = ".json")
-    writeLines(serverSetting(dbms, "KEY_FILE"), keyFile)
-    connectionString <- gsub(
-      "<keyfile path>",
-      normalizePath(keyFile, winslash = "/"),
-      serverSetting(dbms, "CONNECTION_STRING"),
-      fixed = TRUE
-    )
-    return(DatabaseConnector::createConnectionDetails(
-      dbms = dbms,
-      user = "",
-      password = "",
-      connectionString = !!connectionString
-    ))
-  }
-  user <- serverSetting(dbms, "USER")
-  password <- URLdecode(serverSetting(dbms, "PASSWORD"))
-  if (databaseServers[[dbms]]$connection == "SERVER") {
-    server <- serverSetting(dbms, "SERVER")
-    return(DatabaseConnector::createConnectionDetails(
-      dbms = dbms,
-      user = !!user,
-      password = !!password,
-      server = !!server
-    ))
-  }
-  connectionString <- serverSetting(dbms, "CONNECTION_STRING")
-  DatabaseConnector::createConnectionDetails(
-    dbms = dbms,
-    user = !!user,
-    password = !!password,
-    connectionString = !!connectionString
-  )
-}
-
-# Cleanup after a server test. It writes its own error report and only warns,
-# so a failing cleanup can't replace the error report of the failure that ended
-# the test, which the workflow prints.
-executeCleanupSql <- function(connection, sql, ...) {
-  tryCatch(
-    DatabaseConnector::renderTranslateExecuteSql(
-      connection,
-      sql,
-      ...,
-      progressBar = FALSE,
-      reportOverallTime = FALSE,
-      errorReportFile = tempfile("cleanupErrorReport", fileext = ".txt")
-    ),
-    error = function(e) warning("Cleanup failed: ", conditionMessage(e), call. = FALSE)
-  )
-}
-
-for (serverDbms in names(databaseServers)) {
+# Shared server helpers live in tests/testthat/helper-databaseServers.R.
+for (serverDbms in setdiff(names(databaseServers), "sqlite")) {
   test_that(paste("sampleSize runs on", serverDbms), {
     dbms <- serverDbms
-    skip_if(Sys.getenv("PLP_TEST_DATABASE") != dbms, paste(dbms, "is not selected"))
-    # The job that selects a database must test it: missing settings fail instead
-    # of skipping every test and passing
-    if (!serverIsAvailable(dbms)) {
-      stop(dbms, " is selected in PLP_TEST_DATABASE but not configured")
-    }
-    isLocal <- isTRUE(databaseServers[[dbms]]$local)
-    cdmSchema <- if (isLocal) "main" else serverCdmSchema(dbms)
-    ohdsiSchema <- if (isLocal) "main" else serverSetting(dbms, "OHDSI_SCHEMA")
+    skip_or_require_database(dbms)
 
-    connectionDetails <- createServerConnectionDetails(dbms)
-    connection <- DatabaseConnector::connect(connectionDetails)
-    withr::defer(if (DatabaseConnector::dbIsValid(connection)) DatabaseConnector::disconnect(connection))
+    db <- connectTestDatabase(dbms)
+    connection <- db$connection
+    cdmSchema <- db$cdmSchema
+    ohdsiSchema <- db$ohdsiSchema
+    connectionDetails <- db$connectionDetails
+
     expectExactPersonHashes(connection, cdmSchema, dbms)
 
-    # Other jobs may run at the same time on the same server
-    cohortTable <- paste0(
-      "plp_ss_", substr(.Platform$OS.type, 1, 3),
-      format(Sys.time(), "%m%d%H%M%S"), sample.int(99L, 1L)
-    )
+    cohortTable <- uniqueDatabaseTableName("plp_ss")
     DatabaseConnector::renderTranslateExecuteSql(
       connection,
       "SELECT cohort_definition_id, subject_id, cohort_start_date, cohort_end_date
@@ -375,25 +265,12 @@ for (serverDbms in names(databaseServers)) {
     )
     # Registered now that the table exists, with its own connection, as the one
     # above is closed before the extractions
-    withr::defer({
-      cleanupConnection <- DatabaseConnector::connect(connectionDetails)
-      executeCleanupSql(
-        cleanupConnection,
-        "DROP TABLE @schema.@table;",
-        schema = ohdsiSchema,
-        table = cohortTable,
-        tempEmulationSchema = ohdsiSchema
-      )
-      DatabaseConnector::disconnect(cleanupConnection)
-    })
+    deferDropTestTable(db, cohortTable)
 
     # The sampling SQL on its own, without the covariate extraction below
     DatabaseConnector::renderTranslateExecuteSql(
       connection,
-      SqlRender::readSql(system.file(
-        "sql/sql_server/CreateCohorts.sql",
-        package = "PatientLevelPrediction"
-      )),
+      readPlpSql("CreateCohorts.sql"),
       cdm_database_schema = cdmSchema,
       cohort_database_schema = ohdsiSchema,
       cohort_table = cohortTable,
@@ -412,7 +289,8 @@ for (serverDbms in names(databaseServers)) {
     )
     # On Oracle, BigQuery, Spark and IRIS this temp table is a real table in the
     # schema; dropped below, or here if the test stops before that
-    withr::defer(if (DatabaseConnector::dbIsValid(connection)) {
+    cohortPersonDropped <- FALSE
+    withr::defer(if (!cohortPersonDropped && isTestConnectionOpen(db)) {
       executeCleanupSql(connection, "DROP TABLE #cohort_person;", tempEmulationSchema = ohdsiSchema)
     })
     nPersons <- DatabaseConnector::renderTranslateQuerySql(
@@ -428,8 +306,9 @@ for (serverDbms in names(databaseServers)) {
       progressBar = FALSE,
       reportOverallTime = FALSE
     )
+    cohortPersonDropped <- TRUE
     # An idle connection can time out during the slow extractions on Spark
-    DatabaseConnector::disconnect(connection)
+    disconnectTestDatabase(db)
 
     # FeatureExtraction truncates its temp tables, which needs the %NOTRIGGER
     # privilege that the IRIS test account doesn't have
