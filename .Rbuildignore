@@ -28,3 +28,4 @@ _pkgdown.yml
 .cache
 ^\.git$
 ^results$
+^\.scribe$

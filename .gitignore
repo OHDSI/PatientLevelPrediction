@@ -37,3 +37,4 @@ standalone/build/*
 pyproject.toml
 uv.lock
 revdep/
+.scribe/
