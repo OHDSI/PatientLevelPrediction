@@ -1,5 +1,5 @@
-PatientLevelPrediction development
-=================================
+PatientLevelPrediction 6.8.0
+============================
 
 This release fixes the findings of a review of the whole package. Many of the
 fixes change results; "Changes to results" says where, so that affected models
@@ -299,6 +299,14 @@ can be refitted or re-evaluated.
   versions; `predictPlp()` stopped with "Data frame with at least one column
   required".
 - `validateMultiplePlp()` stops with a clear message when it finds no analyses.
+
+PatientLevelPrediction 6.7.1
+============================
+
+## Bug fixes
+- Preserved integer storage for bin indices in internal `cut2()` before
+  constructing the returned factor, fixing an R-devel compatibility error in
+  `base::structure()`.
 
 PatientLevelPrediction 6.7.0
 ============================
