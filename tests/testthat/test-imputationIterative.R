@@ -752,3 +752,70 @@ test_that("pmmFit imputes a patient whose predictors were all unseen in the obse
   expect_equal(imputed$rowId, c(21, 22))
   expect_true(all(imputed$imputedValue %in% observed))
 })
+
+test_that("pmmFit handles constant and fold-constant non-zero sparse predictors", {
+  skip_if_not_installed("glmnet")
+  n <- 30L
+  vals <- withr::with_seed(1, list(
+    xVar = stats::rbinom(n, 1, 0.5),
+    noise = stats::rnorm(n, 0, 0.1)
+  ))
+  # y depends strongly on xNearConst (mostly 7, a few 0s) and xVar
+  xNearConst <- c(rep(7, n - 3L), 0, 0, 0)
+  y <- 2 + 1.5 * xNearConst + 3 * vals$xVar + vals$noise
+
+  data <- Andromeda::andromeda(
+    xObs = data.frame(
+      rowId = rep(seq_len(n), 3),
+      covariateId = rep(c(2001, 2002, 2003), each = n),
+      covariateValue = c(rep(7, n), xNearConst, vals$xVar)
+    ),
+    xMiss = data.frame(
+      rowId = c(n + 1L, n + 1L, n + 2L, n + 2L),
+      covariateId = c(2001, 2002, 2001, 2003),
+      covariateValue = c(7, 7, 7, 1)
+    ),
+    yObs = data.frame(rowId = seq_len(n), y = y)
+  )
+  withr::defer(Andromeda::close(data))
+
+  fitRes <- suppressWarnings(pmmFit(data, k = 1, seed = 42))
+  expect_equal(nrow(fitRes$imputedValues), 2)
+  expect_true(all(fitRes$imputedValues$imputedValue %in% y))
+  # Constant predictor 2001 must not enter the model
+  expect_false(2001 %in% fitRes$model$coefficients$covariateId)
+  # Predictions from pmmFit and pmmPredict must match after un-shifting the intercept
+  predRes <- suppressWarnings(pmmPredict(data, k = 1, imputer = fitRes$model, seed = 42))
+  expect_equal(
+    predRes$imputedValues[order(predRes$imputedValues$rowId), ],
+    fitRes$imputedValues[order(fitRes$imputedValues$rowId), ],
+    ignore_attr = TRUE
+  )
+  # Fitted predictions on training rows match intercept + X %*% beta
+  coefs <- stats::setNames(fitRes$model$coefficients$values, as.character(fitRes$model$coefficients$covariateId))
+  expectedObs <- fitRes$model$intercept +
+    (if ("2002" %in% names(coefs)) coefs[["2002"]] * xNearConst else 0) +
+    (if ("2003" %in% names(coefs)) coefs[["2003"]] * vals$xVar else 0)
+  expect_equal(fitRes$model$predictions$prediction, expectedObs, tolerance = 1e-8)
+})
+
+test_that("pmmFit falls back to an intercept-only model when all predictors are constant", {
+  skip_if_not_installed("glmnet")
+  y <- withr::with_seed(1, stats::rnorm(20, 10))
+  data <- Andromeda::andromeda(
+    xObs = data.frame(
+      rowId = rep(1:20, 2),
+      covariateId = rep(c(2001, 2002), each = 20),
+      covariateValue = c(rep(7, 20), rep(13, 20))
+    ),
+    xMiss = data.frame(rowId = c(21, 22), covariateId = c(2001, 2002), covariateValue = c(7, 13)),
+    yObs = data.frame(rowId = 1:20, y = y)
+  )
+  withr::defer(Andromeda::close(data))
+
+  results <- suppressWarnings(pmmFit(data, k = 1, seed = 42))
+  expect_equal(nrow(results$model$coefficients), 0)
+  expect_equal(results$model$intercept, mean(y))
+  expect_equal(results$imputedValues$rowId, c(21, 22))
+  expect_true(all(results$imputedValues$imputedValue %in% y))
+})

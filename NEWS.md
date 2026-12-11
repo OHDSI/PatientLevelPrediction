@@ -313,6 +313,9 @@ can be refitted or re-evaluated.
   empty table.
 - Fixed iterative imputation of patients whose PMM predictors were all unseen
   in training.
+- Fixed PMM iterative imputation when sparse predictors are constant (or
+  constant within a cross-validation fold), avoiding a `glmnet` 5.x sparse
+  standardization failure.
 - Fixed `createStratifiedImputationSettings()`, which did not work before.
 - Fixed `setDecisionTree()` with a seed that is not an integer.
 - Fixed loading tree models saved with older scikit-learn versions, which

@@ -1548,6 +1548,82 @@ sklearnIterativeImpute <- function(trainData, featureEngineeringSettings, done =
   outputData
 }
 
+# Work around an upstream glmnet 5.x sparse-matrix bug in SpChkvars::eval
+# (n_j = begin_j - end_j < 0), which treats constant non-zero sparse columns
+# as varying and divides by sqrt(var) = 0 or NaN. Shifting columns whose modal
+# non-zero value could fill a CV training fold turns the constant entries into
+# implicit zeros while keeping the standardized elastic-net fit identical.
+shiftNearConstantSparseCols <- function(x, nfolds = 3L) {
+  x <- Matrix::drop0(x)
+  n <- nrow(x)
+  nCols <- ncol(x)
+  shifts <- numeric(nCols)
+  if (!inherits(x, "dgCMatrix") || n == 0L || nCols == 0L) {
+    return(list(x = x, shifts = shifts))
+  }
+  minFoldTrain <- max(1L, as.integer(n - ceiling(n / nfolds)))
+  p <- x@p
+  counts <- diff(p)
+  candidates <- which(counts >= minFoldTrain)
+  if (length(candidates) == 0L) {
+    return(list(x = x, shifts = shifts))
+  }
+
+  shiftCols <- integer(0)
+  iList <- list()
+  jList <- list()
+  vList <- list()
+  for (j in candidates) {
+    idx <- (p[j] + 1L):p[j + 1L]
+    vals <- x@x[idx]
+    if (anyNA(vals)) {
+      next
+    }
+    if (all(vals == vals[1L])) {
+      modalVal <- vals[1L]
+      modalFreq <- length(vals)
+    } else {
+      uv <- unique(vals)
+      freq <- tabulate(match(vals, uv))
+      best <- which.max(freq)
+      modalVal <- uv[best]
+      modalFreq <- freq[best]
+    }
+    if (modalFreq >= minFoldTrain) {
+      shifts[j] <- modalVal
+      shiftCols <- c(shiftCols, j)
+      colVec <- numeric(n)
+      colVec[x@i[idx] + 1L] <- vals
+      colVec <- colVec - modalVal
+      nz <- which(colVec != 0)
+      if (length(nz) > 0L) {
+        iList[[length(iList) + 1L]] <- nz
+        jList[[length(jList) + 1L]] <- rep.int(j, length(nz))
+        vList[[length(vList) + 1L]] <- colVec[nz]
+      }
+    }
+  }
+
+  if (length(shiftCols) == 0L) {
+    return(list(x = x, shifts = shifts))
+  }
+
+  for (j in shiftCols) {
+    x@x[(p[j] + 1L):p[j + 1L]] <- 0
+  }
+  x <- Matrix::drop0(x)
+  if (length(iList) > 0L) {
+    shiftMat <- Matrix::sparseMatrix(
+      i = unlist(iList, use.names = FALSE),
+      j = unlist(jList, use.names = FALSE),
+      x = unlist(vList, use.names = FALSE),
+      dims = dim(x)
+    )
+    x <- Matrix::drop0(x + shiftMat)
+  }
+  list(x = x, shifts = shifts)
+}
+
 #' @title Predictive mean matching using lasso
 #' @param data An andromeda object with the following fields:
 #'      xObs: covariates table for observed data
@@ -1616,15 +1692,28 @@ pmmFit <- function(data, k = 5, alpha = 1, seed = NULL) {
     stop("Missing y values after xObs/yObs alignment in pmmFit")
   }
 
-  fit <- withPmmSeed(seed, 0, glmnet::cv.glmnet(
-    xObs,
-    yObsAligned$y,
-    alpha = alpha,
-    nfolds = 3
-  ))
+  nCols <- ncol(xObs)
+  shifted <- shiftNearConstantSparseCols(xObs, nfolds = 3L)
+  xObsFit <- shifted$x
+  colShifts <- shifted$shifts
 
-  # predict on both XObs and XMiss
-  predsObs <- stats::predict(fit, xObs, fit$lambda.min)
+  if (length(xObsFit@x) == 0L) {
+    intercept <- mean(yObsAligned$y)
+    beta <- numeric(nCols)
+    predsObs <- rep(intercept, nrow(xObs))
+  } else {
+    fit <- withPmmSeed(seed, 0, glmnet::cv.glmnet(
+      xObsFit,
+      yObsAligned$y,
+      alpha = alpha,
+      nfolds = 3
+    ))
+    bestIndex <- which(fit$lambda == fit$lambda.min)[1L]
+    beta <- as.numeric(fit$glmnet.fit$beta[, bestIndex])
+    intercept <- as.numeric(fit$glmnet.fit$a0[bestIndex]) - sum(beta * colShifts)
+    # predict on XObs in the shifted space, equivalent to intercept + xObs %*% beta
+    predsObs <- as.numeric(stats::predict(fit, xObsFit, fit$lambda.min))
+  }
   # Keep xMiss on the same scale representation as xObs.
   # Applying an xMiss-only scaling step can distort PMM donor matching.
   rowMapMiss <- data$xMiss %>%
@@ -1653,9 +1742,6 @@ pmmFit <- function(data, k = 5, alpha = 1, seed = NULL) {
   # the observed patients has no entries, so a prediction from the intercept,
   # as in pmmPredict()
   nMissRows <- nrow(rowMapMiss)
-  nCols <- data$colMap %>%
-    dplyr::pull(.data$newCovariateId) %>%
-    max()
 
   if (nMissRows == 0) {
     imputedValues <- numeric(0)
@@ -1666,7 +1752,7 @@ pmmFit <- function(data, k = 5, alpha = 1, seed = NULL) {
       x = missEntries$covariateValue,
       dims = c(nMissRows, nCols)
     )
-    predsMiss <- stats::predict(fit, xMiss, fit$lambda.min)
+    predsMiss <- as.numeric(intercept + xMiss %*% beta)
     imputedValues <- withPmmSeed(seed, 1, samplePmmDonors(predsObs, donorMapping, predsMiss, k))
   }
 
@@ -1676,23 +1762,23 @@ pmmFit <- function(data, k = 5, alpha = 1, seed = NULL) {
       dplyr::pull(.data$oldRowId),
     imputedValue = imputedValues
   )
-  bestIndex <- which(fit$lambda == fit$lambda.min)
-  nonZero <- which(fit$glmnet.fit$beta[, bestIndex] != 0)
+  nonZero <- which(beta != 0)
   nonZeroCovariateIds <- data$colMap %>%
     dplyr::filter(.data$newCovariateId %in% nonZero) %>%
+    dplyr::arrange(.data$newCovariateId) %>%
     dplyr::pull(.data$oldCovariateId)
   if (length(nonZero) == 0) {
     ParallelLogger::logWarn("Imputation model only has intercept. It does not fit the data well")
   }
   results$model <- list(
-    intercept = as.numeric(fit$glmnet.fit$a0[bestIndex]),
+    intercept = intercept,
     coefficients = data.frame(
       covariateId = nonZeroCovariateIds,
-      values = as.numeric(fit$glmnet.fit$beta[nonZero, bestIndex])
+      values = beta[nonZero]
     ),
     predictions = data.frame(
       rowId = yObsAligned$oldRowId,
-      prediction = as.numeric(predsObs),
+      prediction = predsObs,
       observedValue = yObsAligned$y
     )
   )
