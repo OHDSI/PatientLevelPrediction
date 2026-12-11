@@ -317,6 +317,9 @@ can be refitted or re-evaluated.
 - Fixed `setDecisionTree()` with a seed that is not an integer.
 - Fixed loading tree models saved with older scikit-learn versions, which
   returned class counts instead of probabilities.
+- Fixed saving and loading scikit-learn tree models (decision tree, random
+  forest, AdaBoost) on scikit-learn 1.10 and later, while keeping compatibility
+  with models saved on older scikit-learn versions.
 - Fixed `covariateSummary()` with strata and no labels.
 - Fixed `extractDatabaseToCsv()` with missing counts, which are now left
   uncensored.
