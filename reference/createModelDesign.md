@@ -451,8 +451,8 @@ createModelDesign(
 #>     }
 #>     as.numeric(result)
 #> }
-#> <bytecode: 0x6002d21462b0>
-#> <environment: 0x6002d2140b00>
+#> <bytecode: 0x5c884d7d58f0>
+#> <environment: 0x5c884d7cc310>
 #> 
 #> $tuningMetric$maximize
 #> [1] TRUE

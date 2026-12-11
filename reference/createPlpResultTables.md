@@ -143,7 +143,7 @@ createPlpResultTables(connectionDetails = connectionDetails,
   |====================================================================  |  97%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.0257 secs
+#> Executing SQL took 0.0249 secs
 #> PLP result migration being applied
 #> Migrating data set
 #> Migrator using SQL files in PatientLevelPrediction
@@ -154,7 +154,7 @@ createPlpResultTables(connectionDetails = connectionDetails,
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.0025 secs
+#> Executing SQL took 0.00346 secs
 #> Migrations table created
 #> Executing migration: Migration_1-store_version.sql
 #> 
@@ -164,14 +164,14 @@ createPlpResultTables(connectionDetails = connectionDetails,
   |===================================                                   |  50%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00252 secs
+#> Executing SQL took 0.00332 secs
 #> Saving migration: Migration_1-store_version.sql
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.0033 secs
+#> Executing SQL took 0.00471 secs
 #> Migration complete Migration_1-store_version.sql
 #> Executing migration: Migration_2-add_hyperparameter_settings.sql
 #> 
@@ -185,14 +185,14 @@ createPlpResultTables(connectionDetails = connectionDetails,
   |====================================================                  |  75%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00385 secs
+#> Executing SQL took 0.00515 secs
 #> Saving migration: Migration_2-add_hyperparameter_settings.sql
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00199 secs
+#> Executing SQL took 0.00273 secs
 #> Migration complete Migration_2-add_hyperparameter_settings.sql
 #> Executing migration: Migration_3-add_model_name.sql
 #> 
@@ -202,14 +202,14 @@ createPlpResultTables(connectionDetails = connectionDetails,
   |===================================                                   |  50%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00277 secs
+#> Executing SQL took 0.0037 secs
 #> Saving migration: Migration_3-add_model_name.sql
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00298 secs
+#> Executing SQL took 0.00287 secs
 #> Migration complete Migration_3-add_model_name.sql
 #> Executing migration: Migration_4-add_calibration_bounds.sql
 #> 
@@ -219,14 +219,14 @@ createPlpResultTables(connectionDetails = connectionDetails,
   |===================================                                   |  50%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00431 secs
+#> Executing SQL took 0.00405 secs
 #> Saving migration: Migration_4-add_calibration_bounds.sql
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00289 secs
+#> Executing SQL took 0.00401 secs
 #> Migration complete Migration_4-add_calibration_bounds.sql
 #> Closing database connection
 #> Updating version number
@@ -238,7 +238,7 @@ createPlpResultTables(connectionDetails = connectionDetails,
   |===================================                                   |  50%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00349 secs
+#> Executing SQL took 0.0033 secs
 # delete the tables
 createPlpResultTables(connectionDetails = connectionDetails,
                       targetDialect = "sqlite",
@@ -253,25 +253,19 @@ createPlpResultTables(connectionDetails = connectionDetails,
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00315 secs
+#> Executing SQL took 0.00305 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00306 secs
+#> Executing SQL took 0.00295 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.0032 secs
-#> 
-  |                                                                            
-  |                                                                      |   0%
-  |                                                                            
-  |======================================================================| 100%
-#> Executing SQL took 0.00215 secs
+#> Executing SQL took 0.00275 secs
 #> 
   |                                                                            
   |                                                                      |   0%
@@ -283,55 +277,19 @@ createPlpResultTables(connectionDetails = connectionDetails,
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00206 secs
+#> Executing SQL took 0.00282 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00207 secs
+#> Executing SQL took 0.00285 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00207 secs
-#> 
-  |                                                                            
-  |                                                                      |   0%
-  |                                                                            
-  |======================================================================| 100%
-#> Executing SQL took 0.00201 secs
-#> 
-  |                                                                            
-  |                                                                      |   0%
-  |                                                                            
-  |======================================================================| 100%
-#> Executing SQL took 0.00208 secs
-#> 
-  |                                                                            
-  |                                                                      |   0%
-  |                                                                            
-  |======================================================================| 100%
-#> Executing SQL took 0.00199 secs
-#> 
-  |                                                                            
-  |                                                                      |   0%
-  |                                                                            
-  |======================================================================| 100%
-#> Executing SQL took 0.0021 secs
-#> 
-  |                                                                            
-  |                                                                      |   0%
-  |                                                                            
-  |======================================================================| 100%
-#> Executing SQL took 0.00201 secs
-#> 
-  |                                                                            
-  |                                                                      |   0%
-  |                                                                            
-  |======================================================================| 100%
-#> Executing SQL took 0.00311 secs
+#> Executing SQL took 0.00281 secs
 #> 
   |                                                                            
   |                                                                      |   0%
@@ -343,307 +301,349 @@ createPlpResultTables(connectionDetails = connectionDetails,
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00324 secs
+#> Executing SQL took 0.00308 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00311 secs
+#> Executing SQL took 0.00316 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00274 secs
+#> Executing SQL took 0.00325 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00201 secs
+#> Executing SQL took 0.0036 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00212 secs
+#> Executing SQL took 0.00329 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00205 secs
+#> Executing SQL took 0.00339 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00209 secs
+#> Executing SQL took 0.00346 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00582 secs
+#> Executing SQL took 0.00334 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00183 secs
+#> Executing SQL took 0.00351 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00179 secs
+#> Executing SQL took 0.00358 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00187 secs
+#> Executing SQL took 0.00352 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.0018 secs
+#> Executing SQL took 0.00344 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00188 secs
+#> Executing SQL took 0.00337 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00186 secs
+#> Executing SQL took 0.00342 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.002 secs
+#> Executing SQL took 0.00333 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00216 secs
+#> Executing SQL took 0.00341 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00199 secs
+#> Executing SQL took 0.00327 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00201 secs
+#> Executing SQL took 0.00334 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00205 secs
+#> Executing SQL took 0.0033 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.0019 secs
+#> Executing SQL took 0.00384 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00207 secs
+#> Executing SQL took 0.00867 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00198 secs
+#> Executing SQL took 0.00275 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00204 secs
+#> Executing SQL took 0.00293 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00199 secs
+#> Executing SQL took 0.0028 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00198 secs
+#> Executing SQL took 0.00273 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00193 secs
+#> Executing SQL took 0.00298 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00197 secs
+#> Executing SQL took 0.00267 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00195 secs
+#> Executing SQL took 0.00272 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00199 secs
+#> Executing SQL took 0.00271 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00192 secs
+#> Executing SQL took 0.00431 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00199 secs
+#> Executing SQL took 0.00277 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00189 secs
+#> Executing SQL took 0.00286 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00195 secs
+#> Executing SQL took 0.00268 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00193 secs
+#> Executing SQL took 0.00288 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00191 secs
+#> Executing SQL took 0.00275 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00194 secs
+#> Executing SQL took 0.00275 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00195 secs
+#> Executing SQL took 0.00279 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00184 secs
+#> Executing SQL took 0.00277 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00182 secs
+#> Executing SQL took 0.00266 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00176 secs
+#> Executing SQL took 0.00266 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.0019 secs
+#> Executing SQL took 0.00267 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00184 secs
+#> Executing SQL took 0.00275 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00195 secs
+#> Executing SQL took 0.00267 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00185 secs
+#> Executing SQL took 0.00276 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00198 secs
+#> Executing SQL took 0.00263 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00192 secs
+#> Executing SQL took 0.00393 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00199 secs
+#> Executing SQL took 0.00327 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00194 secs
+#> Executing SQL took 0.00271 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00197 secs
+#> Executing SQL took 0.00263 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00195 secs
+#> Executing SQL took 0.00275 secs
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00204 secs
+#> Executing SQL took 0.00255 secs
+#> 
+  |                                                                            
+  |                                                                      |   0%
+  |                                                                            
+  |======================================================================| 100%
+#> Executing SQL took 0.0028 secs
+#> 
+  |                                                                            
+  |                                                                      |   0%
+  |                                                                            
+  |======================================================================| 100%
+#> Executing SQL took 0.00269 secs
+#> 
+  |                                                                            
+  |                                                                      |   0%
+  |                                                                            
+  |======================================================================| 100%
+#> Executing SQL took 0.00276 secs
+#> 
+  |                                                                            
+  |                                                                      |   0%
+  |                                                                            
+  |======================================================================| 100%
+#> Executing SQL took 0.00271 secs
+#> 
+  |                                                                            
+  |                                                                      |   0%
+  |                                                                            
+  |======================================================================| 100%
+#> Executing SQL took 0.00269 secs
+#> 
+  |                                                                            
+  |                                                                      |   0%
+  |                                                                            
+  |======================================================================| 100%
+#> Executing SQL took 0.00289 secs
+#> 
+  |                                                                            
+  |                                                                      |   0%
+  |                                                                            
+  |======================================================================| 100%
+#> Executing SQL took 0.00271 secs
 # clean up the database file
 unlink(file.path(tempdir(), "test.sqlite"))
 ```
