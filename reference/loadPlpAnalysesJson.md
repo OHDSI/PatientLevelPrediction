@@ -32,7 +32,7 @@ modelDesign <- createModelDesign(targetId = 1, outcomeId = 2,
                                  modelSettings = setLassoLogisticRegression())
 saveLoc <- file.path(tempdir(), "loadPlpAnalysesJson")
 savePlpAnalysesJson(modelDesignList = modelDesign, saveDirectory = saveLoc)
-#> [1] "/tmp/RtmpqNUGip/loadPlpAnalysesJson/predictionAnalysisList.json"
+#> [1] "/tmp/RtmpqUALGe/loadPlpAnalysesJson/predictionAnalysisList.json"
 loadPlpAnalysesJson(file.path(saveLoc, "predictionAnalysisList.json"))
 #> $plpVersion
 #> [1] "6.7.0"
@@ -384,8 +384,8 @@ loadPlpAnalysesJson(file.path(saveLoc, "predictionAnalysisList.json"))
 #>     }
 #>     as.numeric(result)
 #> }
-#> <bytecode: 0x5c884ba62ed0>
-#> <environment: 0x5c884ba695d0>
+#> <bytecode: 0x5fd094e928c8>
+#> <environment: 0x5fd094e931d0>
 #> 
 #> $tuningMetric$maximize
 #> [1] TRUE
