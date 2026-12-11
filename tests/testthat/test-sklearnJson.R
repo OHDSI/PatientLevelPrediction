@@ -203,8 +203,13 @@ def toCounts(path):
     with open(path) as f:
         model = json.load(f)
     def scale(treeDict):
+        names = treeDict.get('nodes_names')
+        if names is not None and 'weighted_n_node_samples' in names:
+            weight_idx = names.index('weighted_n_node_samples')
+        else:
+            weight_idx = 7 if len(treeDict['nodes'][0]) == 10 else 6
         for i, node in enumerate(treeDict['values']):
-            weight = treeDict['nodes'][i][6]
+            weight = treeDict['nodes'][i][weight_idx]
             treeDict['values'][i] = [[x * weight for x in row] for row in node]
     if 'tree_' in model:
         scale(model['tree_'])
@@ -215,6 +220,43 @@ def toCounts(path):
         json.dump(model, f)
 ", local = TRUE, convert = TRUE)
   helper$toCounts(path)
+}
+
+# rewrites a saved tree model into the pre-1.10 node schema (7 or 8 fields)
+toLegacyTreeSchema <- function(path, includeMissingGoToLeft = TRUE) {
+  helper <- reticulate::py_run_string("
+def toLegacy(path, include_missing):
+    import json
+    with open(path) as f:
+        model = json.load(f)
+    keep = [
+        'left_child', 'right_child', 'feature', 'threshold',
+        'impurity', 'n_node_samples', 'weighted_n_node_samples'
+    ]
+    if include_missing:
+        keep.append('missing_go_to_left')
+    def rewriteTree(treeDict):
+        names = treeDict.pop('nodes_names', None)
+        treeDict.pop('_n_categories', None)
+        if names is None:
+            return
+        idx = [names.index(k) for k in keep if k in names]
+        treeDict['nodes'] = [[row[i] for i in idx] for row in treeDict['nodes']]
+        if 'nodes_dtype' in treeDict:
+            treeDict['nodes_dtype'] = [treeDict['nodes_dtype'][i] for i in idx]
+    def rewriteModel(m):
+        if 'params' in m and isinstance(m['params'], dict):
+            m['params'].pop('categorical_features', None)
+        if 'tree_' in m:
+            rewriteTree(m['tree_'])
+        if 'estimators_' in m:
+            for est in m['estimators_']:
+                rewriteModel(est)
+    rewriteModel(model)
+    with open(path, 'w') as f:
+        json.dump(model, f)
+", local = TRUE, convert = TRUE)
+  helper$toLegacy(path, isTRUE(includeMissingGoToLeft))
 }
 
 test_that("Decision trees saved with class counts load as probabilities", {
@@ -304,4 +346,97 @@ test_that("AdaBoost models saved with SAMME.R are rejected when unsupported", {
   setSavedAdaBoostAlgorithm(path, "SAMME.R")
 
   expect_error(sklearnFromJson(path), "SAMME.R")
+})
+
+test_that("Legacy pre-1.10 tree schemas load cleanly for dense and sparse inputs", {
+  skip_if_not_installed("reticulate")
+  skip_on_cran()
+  sp <- reticulate::import("scipy.sparse", convert = FALSE)
+  xUnseenSparse <- sp$csr_matrix(xUnseen)
+
+  models <- list(
+    dt = sklearn$tree$DecisionTreeClassifier(max_depth = 3L, random_state = 1L)$fit(X, y),
+    rf = sklearn$ensemble$RandomForestClassifier(
+      n_estimators = 5L, max_depth = 3L, random_state = 1L
+    )$fit(X, y),
+    ada = sklearn$ensemble$AdaBoostClassifier(n_estimators = 5L, random_state = 1L)$fit(X, y)
+  )
+
+  tmpDir <- tempfile("legacyTree_")
+  dir.create(tmpDir)
+  on.exit(unlink(tmpDir, recursive = TRUE), add = TRUE)
+
+  for (modelName in names(models)) {
+    model <- models[[modelName]]
+    predDense <- reticulate::py_to_r(model$predict_proba(xUnseen))
+    predSparse <- reticulate::py_to_r(model$predict_proba(xUnseenSparse))
+    importances <- reticulate::py_to_r(model$feature_importances_)
+
+    for (includeMissing in c(TRUE, FALSE)) {
+      suffix <- paste0(modelName, "_", if (includeMissing) "8" else "7")
+      path <- file.path(tmpDir, paste0(suffix, ".json"))
+      resavePath <- file.path(tmpDir, paste0(suffix, "_resaved.json"))
+
+      sklearnToJson(model, path)
+      toLegacyTreeSchema(path, includeMissingGoToLeft = includeMissing)
+
+      loaded <- sklearnFromJson(path)
+      expect_equal(reticulate::py_to_r(loaded$predict_proba(xUnseen)), predDense)
+      expect_equal(reticulate::py_to_r(loaded$predict_proba(xUnseenSparse)), predSparse)
+      expect_equal(reticulate::py_to_r(loaded$feature_importances_), importances)
+      expect_no_error(sklearnToJson(loaded, resavePath))
+    }
+  }
+})
+
+test_that("sanitizeSklearnTreeParams handles categorical_features across sklearn versions", {
+  paramsNull <- list(max_depth = 3L, categorical_features = NULL)
+  expect_true("categorical_features" %in% names(
+    PatientLevelPrediction:::sanitizeSklearnTreeParams(paramsNull, TRUE)
+  ))
+  expect_false("categorical_features" %in% names(
+    PatientLevelPrediction:::sanitizeSklearnTreeParams(paramsNull, FALSE)
+  ))
+
+  paramsEmpty <- list(max_depth = 3L, categorical_features = list())
+  expect_false("categorical_features" %in% names(
+    PatientLevelPrediction:::sanitizeSklearnTreeParams(paramsEmpty, FALSE)
+  ))
+
+  paramsActive <- list(max_depth = 3L, categorical_features = list(0L))
+  expect_error(
+    PatientLevelPrediction:::sanitizeSklearnTreeParams(paramsActive, TRUE),
+    "categorical_features"
+  )
+  expect_error(
+    PatientLevelPrediction:::sanitizeSklearnTreeParams(paramsActive, FALSE),
+    "categorical_features"
+  )
+})
+
+test_that("Tree models fitted with categorical_features are rejected cleanly", {
+  skip_if_not_installed("reticulate")
+  skip_on_cran()
+  hasCat <- "categorical_features" %in% names(
+    reticulate::py_to_r(sklearn$tree$DecisionTreeClassifier()$get_params())
+  )
+  skip_if_not(hasCat)
+
+  xCat <- np$column_stack(reticulate::tuple(
+    np$mod(np$arange(100L), 3L)$astype(np$float64),
+    np$linspace(0, 1, 100L)
+  ))
+  yCat <- np$mod(np$arange(100L), 2L)
+
+  dtCat <- sklearn$tree$DecisionTreeClassifier(
+    max_depth = 2L, random_state = 1L, categorical_features = list(0L)
+  )$fit(xCat, yCat)
+  rfCat <- sklearn$ensemble$RandomForestClassifier(
+    n_estimators = 3L, max_depth = 2L, random_state = 1L, categorical_features = list(0L)
+  )$fit(xCat, yCat)
+
+  path <- tempfile(fileext = ".json")
+  on.exit(unlink(path), add = TRUE)
+  expect_error(sklearnToJson(dtCat, path), "categorical_features")
+  expect_error(sklearnToJson(rfCat, path), "categorical_features")
 })
