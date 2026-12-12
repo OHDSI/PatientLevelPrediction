@@ -869,20 +869,7 @@ test_that("message if model is null", {
 })
 
 
-newUploadDb <- function(env = parent.frame()) {
-  sqliteFile <- tempfile(fileext = ".sqlite")
-  connectionDetails <- DatabaseConnector::createConnectionDetails(dbms = "sqlite", server = sqliteFile)
-  createPlpResultTables(
-    connectionDetails = connectionDetails,
-    targetDialect = "sqlite",
-    resultSchema = "main",
-    deleteTables = TRUE,
-    createTables = TRUE,
-    tablePrefix = ""
-  )
-  withr::defer(unlink(sqliteFile), envir = env)
-  connectionDetails
-}
+# Uses shared newResultDb() helper from helper-fixtures.R.
 
 test_that("insertRunPlpToSqlite stores a single externalValidatePlp result", {
   skip_if_not_installed("ResultModelManager")
@@ -917,18 +904,18 @@ test_that("insertRunPlpToSqlite stores a single externalValidatePlp result", {
   expect_equal(res$n[res$dev == 0], 1)
 })
 
-test_that("createPlpResultTables with deleteTables removes rows from complete tables", {
+test_that("createPlpResultTables keeps results by default and deleteTables resets or drops tables", {
   skip_if_not_installed("ResultModelManager")
-  connectionDetails <- newUploadDb()
+  skip_if_not_installed("RSQLite")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   DatabaseConnector::executeSql(conn, "insert into main.tars(tar_start_day, tar_start_anchor, tar_end_day, tar_end_anchor) values (1,'cohort start',365,'cohort start');")
   countTars <- function() DatabaseConnector::querySql(conn, "select count(*) as n from main.tars;", snakeCaseToCamelCase = TRUE)$n
 
-  # control: deleteTables = FALSE keeps rows and migrates again
+  # default (deleteTables = FALSE) keeps existing rows and migrates again
   createPlpResultTables(
-    connectionDetails = connectionDetails, targetDialect = "sqlite", resultSchema = "main",
-    deleteTables = FALSE, createTables = TRUE, tablePrefix = ""
+    connectionDetails = connectionDetails, targetDialect = "sqlite", resultSchema = "main"
   )
   expect_equal(countTars(), 1)
 
@@ -943,25 +930,22 @@ test_that("createPlpResultTables with deleteTables removes rows from complete ta
   expect_true("hyperparameter_setting_id" %in% columns)
   migrations <- DatabaseConnector::querySql(conn, "select * from main.migration;", snakeCaseToCamelCase = TRUE)
   expect_gt(nrow(migrations), 0)
-})
 
-test_that("createPlpResultTables keeps existing results by default", {
-  skip_if_not_installed("ResultModelManager")
-  connectionDetails <- newUploadDb()
-  conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
-  DatabaseConnector::executeSql(conn, "insert into main.tars(tar_start_day, tar_start_anchor, tar_end_day, tar_end_anchor) values (1,'cohort start',365,'cohort start');")
-
-  createPlpResultTables(connectionDetails = connectionDetails, targetDialect = "sqlite", resultSchema = "main")
-  n <- DatabaseConnector::querySql(conn, "select count(*) as n from main.tars;", snakeCaseToCamelCase = TRUE)$n
-  expect_equal(n, 1)
+  # deleteTables without createTables removes all tables
+  createPlpResultTables(
+    connectionDetails = connectionDetails, targetDialect = "sqlite", resultSchema = "main",
+    deleteTables = TRUE, createTables = FALSE, tablePrefix = ""
+  )
+  remaining <- tolower(DatabaseConnector::getTableNames(conn, databaseSchema = "main"))
+  expect_false(any(c("performances", "models", "migration") %in% remaining))
 })
 
 test_that("createPlpResultTables explains how to recreate a schema with only some tables", {
   skip_if_not_installed("ResultModelManager")
-  connectionDetails <- newUploadDb()
+  skip_if_not_installed("RSQLite")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   DatabaseConnector::executeSql(conn, "drop table main.tars;")
 
   expect_error(
@@ -973,19 +957,6 @@ test_that("createPlpResultTables explains how to recreate a schema with only som
     deleteTables = TRUE
   )
   expect_true("tars" %in% tolower(DatabaseConnector::getTableNames(conn, databaseSchema = "main")))
-})
-
-test_that("createPlpResultTables deleteTables without createTables removes all tables", {
-  skip_if_not_installed("ResultModelManager")
-  connectionDetails <- newUploadDb()
-  createPlpResultTables(
-    connectionDetails = connectionDetails, targetDialect = "sqlite", resultSchema = "main",
-    deleteTables = TRUE, createTables = FALSE, tablePrefix = ""
-  )
-  conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
-  remaining <- tolower(DatabaseConnector::getTableNames(conn, databaseSchema = "main"))
-  expect_false(any(c("performances", "models", "migration") %in% remaining))
 })
 
 test_that("createPlpResultTables deleteTables honours a table prefix", {
@@ -1043,9 +1014,10 @@ test_that("insertResultsToSqlite replaces results by default and can add to them
 
 test_that("addModel replaces the models row of a re-uploaded fit", {
   skip_if_not_installed("ResultModelManager")
-  connectionDetails <- newUploadDb()
+  skip_if_not_installed("RSQLite")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   upload <- function(intercept, trainDetails, day) {
     PatientLevelPrediction:::addModel(
       conn = conn, resultSchema = "main", targetDialect = "sqlite", tablePrefix = "",
@@ -1084,9 +1056,10 @@ test_that("addModel replaces the models row of a re-uploaded fit", {
 
 test_that("addCohort keeps full cohort JSON on PostgreSQL and SQL Server style platforms", {
   skip_if_not_installed("ResultModelManager")
-  connectionDetails <- newUploadDb()
+  skip_if_not_installed("RSQLite")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   prefix <- paste0('{"criteria":"', strrep("a", 4100))
   add <- function(id, tail, dialect) {
     PatientLevelPrediction:::addCohort(
@@ -1107,9 +1080,10 @@ test_that("addCohort keeps full cohort JSON on PostgreSQL and SQL Server style p
 
 test_that("addCohort does not merge truncated definitions across cohort ids", {
   skip_if_not_installed("ResultModelManager")
-  connectionDetails <- newUploadDb()
+  skip_if_not_installed("RSQLite")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   prefix <- paste0('{"criteria":"', strrep("a", 4100))
   add <- function(id, tail) {
     PatientLevelPrediction:::addCohort(
@@ -1128,9 +1102,10 @@ test_that("addCohort does not merge truncated definitions across cohort ids", {
 
 test_that("addEvaluation clears a summary that has no replacement", {
   skip_if_not_installed("ResultModelManager")
-  connectionDetails <- newUploadDb()
+  skip_if_not_installed("RSQLite")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   columns <- PatientLevelPrediction:::getColumnNames(conn, "main", "sqlite", tableName = "threshold_summary")
   threshold <- as.data.frame(lapply(setNames(columns, columns), function(x) 0.5))
   threshold$evaluation <- "Test"
@@ -1177,9 +1152,10 @@ test_that("addEvaluation clears a summary that has no replacement", {
 
 test_that("insertPerformanceInDatabase clears attrition and covariate summary when absent", {
   skip_if_not_installed("ResultModelManager")
-  connectionDetails <- newUploadDb()
+  skip_if_not_installed("RSQLite")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   schema <- createDatabaseSchemaSettings(resultSchema = "main", targetDialect = "sqlite", tempEmulationSchema = NULL)
   attritionCols <- PatientLevelPrediction:::getColumnNames(conn, "main", "sqlite", tableName = "attrition")
   covariateCols <- PatientLevelPrediction:::getColumnNames(conn, "main", "sqlite", tableName = "covariate_summary")
@@ -1213,9 +1189,10 @@ test_that("insertPerformanceInDatabase clears attrition and covariate summary wh
 test_that("addCalibrationSummary warns about calibration summaries it cannot store", {
   skip_if_not_installed("ResultModelManager")
   skip_if_not_installed("survival")
-  connectionDetails <- newUploadDb()
+  skip_if_not_installed("RSQLite")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   upload <- function(calibration, performanceId) {
     capturedWarnings(PatientLevelPrediction:::addCalibrationSummary(
       conn = conn, resultSchema = "main", targetDialect = "sqlite", tablePrefix = "",
@@ -1261,9 +1238,10 @@ test_that("addCalibrationSummary warns about calibration summaries it cannot sto
 test_that("addCalibrationSummary stores survival calibration summaries", {
   skip_if_not_installed("ResultModelManager")
   skip_if_not_installed("survival")
-  connectionDetails <- newUploadDb()
+  skip_if_not_installed("RSQLite")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   upload <- function(calibration, performanceId) {
     capturedWarnings(PatientLevelPrediction:::addCalibrationSummary(
       conn = conn, resultSchema = "main", targetDialect = "sqlite", tablePrefix = "",

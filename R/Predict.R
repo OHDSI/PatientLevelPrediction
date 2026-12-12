@@ -271,59 +271,73 @@ applyTidyCovariateData <- function(
   includeCovariates <- data.frame(
     covariateId = covariateRef$covariateId[!covariateRef$covariateId %in% deleteCovariateIds]
   )
-  covariateData$includeCovariates <- includeCovariates
-  on.exit(covariateData$includeCovariates <- NULL, add = TRUE)
+
+  # models trained without normalization and saved by earlier versions have a
+  # data frame without columns instead of no factors
+  maxesDf <- NULL
+  if (!is.null(maxs) && ncol(maxs) > 0) {
+    if ("bins" %in% colnames(maxs)) {
+      maxesDf <- as.data.frame(
+        dplyr::as_tibble(maxs) %>%
+          dplyr::rename(covariateId = "bins") %>%
+          dplyr::rename(maxValue = "maxs")
+      )
+    } else {
+      maxesDf <- as.data.frame(maxs)
+    }
+  }
+
+  deletedCovariateTimeIds <- preprocessSettings$deletedRedundantCovariateTimeIds
+  deletedTimeDf <- NULL
+  if (length(deletedCovariateTimeIds) > 0 &&
+    "timeId" %in% colnames(covariateData$covariates)) {
+    deletedTimeDf <- as.data.frame(deletedCovariateTimeIds)
+  }
 
   ParallelLogger::logInfo("Removing infrequent and redundant covariates and normalizing")
   start <- Sys.time()
 
-  covariates <- covariateData$covariates %>%
-    dplyr::inner_join(covariateData$includeCovariates, by = "covariateId")
-  # models trained without normalization and saved by earlier versions have a
-  # data frame without columns instead of no factors
-  if (!is.null(maxs) && ncol(maxs) > 0) {
-    if ("bins" %in% colnames(maxs)) {
-      covariateData$maxes <- dplyr::as_tibble(maxs) %>%
-        dplyr::rename(covariateId = "bins") %>%
-        dplyr::rename(maxValue = "maxs")
-    } else {
-      covariateData$maxes <- maxs
-    }
-    on.exit(covariateData$maxes <- NULL, add = TRUE)
-    covariates <- covariates %>%
-      dplyr::inner_join(covariateData$maxes, by = "covariateId") %>%
-      dplyr::mutate(value = 1.0 * .data$covariateValue / .data$maxValue) %>%
-      dplyr::select(-"covariateValue") %>%
-      dplyr::rename(covariateValue = "value")
-  }
-
-  deletedCovariateTimeIds <- preprocessSettings$deletedRedundantCovariateTimeIds
-  if (length(deletedCovariateTimeIds) > 0 &&
-    "timeId" %in% colnames(covariateData$covariates)) {
-    covariateData$deletedCovariateTimeIds <- as.data.frame(deletedCovariateTimeIds)
-    on.exit(covariateData$deletedCovariateTimeIds <- NULL, add = TRUE)
-    covariates <- covariates %>%
-      dplyr::anti_join(covariateData$deletedCovariateTimeIds, by = c("covariateId", "timeId"))
-  }
-
   # the reference tables are small: written once, as data frames
   covariateRef <- covariateRef %>%
     dplyr::inner_join(includeCovariates, by = "covariateId")
-  if (inPlace) {
-    covariateData$covariates <- covariates
-    covariateData$covariateRef <- covariateRef
-    newCovariateData <- covariateData
-  } else {
-    newCovariateData <- Andromeda::andromeda(
-      covariateRef = covariateRef,
-      analysisRef = covariateData$analysisRef %>% dplyr::collect()
-    )
-    if (!is.null(covariateData$timeRef)) {
-      newCovariateData$timeRef <- covariateData$timeRef %>% dplyr::collect()
+
+  newCovariateData <- withTempAndromedaTables(
+    covariateData,
+    list(inc = includeCovariates, maxes = maxesDf, delTime = deletedTimeDf),
+    function(tbls) {
+      covariates <- covariateData$covariates %>%
+        dplyr::inner_join(tbls$inc, by = "covariateId")
+      if (!is.null(tbls$maxes)) {
+        covariates <- covariates %>%
+          dplyr::inner_join(tbls$maxes, by = "covariateId") %>%
+          dplyr::mutate(value = 1.0 * .data$covariateValue / .data$maxValue) %>%
+          dplyr::select(-"covariateValue") %>%
+          dplyr::rename(covariateValue = "value")
+      }
+      if (!is.null(tbls$delTime)) {
+        covariates <- covariates %>%
+          dplyr::anti_join(tbls$delTime, by = c("covariateId", "timeId"))
+      }
+
+      if (inPlace) {
+        covariateData$covariates <- covariates
+        covariateData$covariateRef <- covariateRef
+        covariateData
+      } else {
+        out <- Andromeda::andromeda(
+          covariateRef = covariateRef
+        )
+        if (!is.null(covariateData$analysisRef)) {
+          out$analysisRef <- as.data.frame(covariateData$analysisRef %>% dplyr::collect())
+        }
+        if (!is.null(covariateData$timeRef)) {
+          out$timeRef <- as.data.frame(covariateData$timeRef %>% dplyr::collect())
+        }
+        out$covariates <- covariates
+        asCovariateData(out)
+      }
     }
-    newCovariateData$covariates <- covariates
-    newCovariateData <- asCovariateData(newCovariateData)
-  }
+  )
 
   delta <- Sys.time() - start
   writeLines(paste("Removing infrequent and redundant covariates covariates and normalizing took", signif(delta, 3), attr(delta, "units")))

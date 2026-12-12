@@ -160,18 +160,22 @@ underSampleData <- function(trainData, sampleSettings) {
   sampleTrainData$labels <- trainData$labels %>% dplyr::filter(.data$rowId %in% pplOfInterest)
   sampleTrainData$folds <- trainData$folds %>% dplyr::filter(.data$rowId %in% pplOfInterest)
 
+  sampleTrainData$covariateData <- limitCovariatesToPopulation(
+    trainData$covariateData,
+    pplOfInterest
+  )
+  extraTables <- setdiff(
+    names(trainData$covariateData),
+    c("covariates", "covariateRef", "analysisRef", "timeRef")
+  )
+  for (tblName in extraTables) {
+    sampleTrainData$covariateData[[tblName]] <- trainData$covariateData[[tblName]]
+  }
 
-
-  sampleTrainData$covariateData <- Andromeda::copyAndromeda(trainData$covariateData)
-  sampleTrainData$covariateData$covariates <- trainData$covariateData$covariates %>%
-    dplyr::filter(.data$rowId %in% pplOfInterest)
-
-  # update metaData$populationSize = nrow(trainData$labels)
+  # update metaData$populationSize = nrow(sampleTrainData$labels)
   metaData <- attr(trainData$covariateData, "metaData")
   metaData$populationSize <- nrow(sampleTrainData$labels)
   attr(sampleTrainData$covariateData, "metaData") <- metaData
-
-  sampleTrainData$covariateData <- asCovariateData(sampleTrainData$covariateData)
 
   return(sampleTrainData)
 }
@@ -206,8 +210,6 @@ overSampleData <- function(trainData, sampleSettings) {
   class(sampleTrainData) <- "plpData"
   sampleTrainData$labels <- trainData$labels %>% dplyr::collect()
   sampleTrainData$folds <- trainData$folds %>% dplyr::collect()
-
-  sampleTrainData$covariateData <- Andromeda::copyAndromeda(trainData$covariateData)
 
   lastRowId <- max(sampleTrainData$labels$rowId)
   rowIdMaps <- list()
@@ -248,18 +250,25 @@ overSampleData <- function(trainData, sampleSettings) {
     }
   }
 
+  sampleTrainData$covariateData <- Andromeda::copyAndromeda(trainData$covariateData)
+
   # Add all copies in one pass. sampleTrainData$covariateData is a copy of the
   # training covariates, so the copies can be joined within it.
   if (length(rowIdMaps) > 0) {
     rowIdMap <- dplyr::bind_rows(rowIdMaps)
     covariateData <- sampleTrainData$covariateData
-    covariateData$rowIdMap <- rowIdMap
     # appended straight from the query: DuckDB reads the rows before it adds them
-    Andromeda::appendToTable(
-      covariateData$covariates,
-      replaceRowIds(covariateData$covariates, covariateData$rowIdMap)
+    withTempAndromedaTable(
+      covariateData,
+      "rowidmap",
+      rowIdMap,
+      function(rowIdMapTbl) {
+        Andromeda::appendToTable(
+          covariateData$covariates,
+          replaceRowIds(covariateData$covariates, rowIdMapTbl)
+        )
+      }
     )
-    covariateData$rowIdMap <- NULL
 
     copyRows <- function(table) {
       table %>%

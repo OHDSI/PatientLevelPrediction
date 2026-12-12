@@ -33,7 +33,7 @@
 #'
 #' @examples
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 500, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 20, seed = 42)
 #' saveLoc <- file.path(tempdir(), "savePlpData")
 #' savePlpData(plpData, saveLoc)
 #  # This should show the files saved
@@ -99,7 +99,7 @@ savePlpData <- function(plpData, file, envir = NULL, overwrite = FALSE) {
 #' An object of class plpData.
 #' @examples
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 500, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 20, seed = 42)
 #' saveLoc <- file.path(tempdir(), "loadPlpData")
 #' savePlpData(plpData, saveLoc)
 #' dir(saveLoc)
@@ -151,12 +151,13 @@ loadPlpData <- function(file, readOnly = TRUE) {
 #' @return                         The directory path where the model was saved
 #'
 #' @examples
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' \donttest{
+#' plpModel <- createGlmModel(
+#'   coefficients = data.frame(covariateId = c(1002, 8532001), coefficient = c(0.05, 0.3)),
+#'   intercept = -2
+#' )
 #' saveLoc <- file.path(tempdir(), "savePlpModel")
-#' plpResult <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' path <- savePlpModel(plpResult$model, file.path(saveLoc, "savedModel"))
+#' path <- savePlpModel(plpModel, file.path(saveLoc, "savedModel"))
 #' # show the saved model
 #' dir(path, full.names = TRUE)
 #'
@@ -290,12 +291,13 @@ saveModelPart <- function(model, savetype, dirPath) {
 #' @param dirPath                  The location of the model
 #' @return                         The plpModel object
 #' @examples
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' \donttest{
+#' plpModel <- createGlmModel(
+#'   coefficients = data.frame(covariateId = c(1002, 8532001), coefficient = c(0.05, 0.3)),
+#'   intercept = -2
+#' )
 #' saveLoc <- file.path(tempdir(), "loadPlpModel")
-#' plpResult <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' savePlpModel(plpResult$model, file.path(saveLoc, "savedModel"))
+#' savePlpModel(plpModel, file.path(saveLoc, "savedModel"))
 #' loadedModel <- loadPlpModel(file.path(saveLoc, "savedModel"))
 #' # show design of loaded model
 #' str(loadedModel$modelDesign)
@@ -436,14 +438,19 @@ savePrediction <- function(prediction, dirPath, fileName = "prediction.json") {
 #' @param fileLocation                     The location with the saved prediction
 #' @return                                 The prediction data.frame
 #' @examples
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' \donttest{
+#' prediction <- data.frame(
+#'   rowIds = c(1, 2, 3),
+#'   outcomeCount = c(0, 1, 0),
+#'   value = c(0.1, 0.9, 0.2)
+#' )
 #' saveLoc <- file.path(tempdir(), "loadPrediction")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' savePrediction(results$prediction, saveLoc)
+#' dir.create(saveLoc, recursive = TRUE)
+#' savePrediction(prediction, saveLoc)
 #' dir(saveLoc)
 #' loadedPrediction <- loadPrediction(file.path(saveLoc, "prediction.json"))
+#' # clean up
+#' unlink(saveLoc, recursive = TRUE)
 #' }
 #' @export
 loadPrediction <- function(fileLocation) {
@@ -463,19 +470,30 @@ loadPrediction <- function(fileLocation) {
 #' @examples
 #' \donttest{ \dontshow{ # takes too long }
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 #' saveLoc <- file.path(tempdir(), "savePlpResult")
-#  # develop a model with default settings
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+#' # develop a model on simulated data
+#' results <- runPlp(
+#'   plpData,
+#'   outcomeId = 3,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = FALSE
+#'   ),
+#'   saveDirectory = saveLoc
+#' )
 #' # save the results
-#' newSaveLoc <- file.path(tempdir(), "savePlpResult", "saved")
+#' newSaveLoc <- file.path(saveLoc, "saved")
 #' savePlpResult(results, newSaveLoc)
 #' # show the saved results
 #' dir(newSaveLoc, recursive = TRUE, full.names = TRUE)
 #'
 #' # clean up
 #' unlink(saveLoc, recursive = TRUE)
-#' unlink(newSaveLoc, recursive = TRUE)
 #' }
 #' @export
 savePlpResult <- function(result, dirPath) {
@@ -505,9 +523,21 @@ savePlpResult <- function(result, dirPath) {
 #' @examples
 #' \donttest{ \dontshow{ # takes too long }
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 #' saveLoc <- file.path(tempdir(), "loadPlpResult")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+#' results <- runPlp(
+#'   plpData,
+#'   outcomeId = 3,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = FALSE
+#'   ),
+#'   saveDirectory = saveLoc
+#' )
 #' savePlpResult(results, saveLoc)
 #' loadedResults <- loadPlpResult(saveLoc)
 #' # clean up
@@ -547,17 +577,28 @@ loadPlpResult <- function(dirPath) {
 #' @examples
 #' \donttest{ \dontshow{ # takes too long }
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 #' saveLoc <- file.path(tempdir(), "savePlpShareable")
-#' results <- runPlp(plpData, saveDirectory = saveLoc)
-#' newSaveLoc <- file.path(tempdir(), "savePlpShareable", "saved")
+#' results <- runPlp(
+#'   plpData,
+#'   outcomeId = 3,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = TRUE
+#'   ),
+#'   saveDirectory = saveLoc
+#' )
+#' newSaveLoc <- file.path(saveLoc, "saved")
 #' path <- savePlpShareable(results, newSaveLoc)
 #' # show the saved result
 #' dir(newSaveLoc, full.names = TRUE, recursive = TRUE)
 #'
 #' # clean up
 #' unlink(saveLoc, recursive = TRUE)
-#' unlink(newSaveLoc, recursive = TRUE)
 #' }
 #' @export
 savePlpShareable <- function(result, saveDirectory, minCellCount = 10) {
@@ -654,9 +695,21 @@ removeList <- function(x) {
 #' @examples
 #' \donttest{ \dontshow{ # takes too long }
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 #' saveLoc <- file.path(tempdir(), "loadPlpShareable")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+#' results <- runPlp(
+#'   plpData,
+#'   outcomeId = 3,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = TRUE
+#'   ),
+#'   saveDirectory = saveLoc
+#' )
 #' savePlpShareable(results, saveLoc)
 #' dir(saveLoc)
 #' loadedResults <- loadPlpShareable(saveLoc)
@@ -774,19 +827,32 @@ loadPlpShareable <- function(loadDirectory) {
 #'                       each model in the \code{models} folder is censored too.
 #' @param fileAppend     If set to a string this will be appended to the start of the csv file names
 #' @return The directory path where the results were saved
-#' @examples
+#' @examplesIf rlang::is_installed("RSQLite")
 #' \donttest{ \dontshow{ # takes too long }
 #' # develop a simple model on simulated data
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 500, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 150, seed = 42)
 #' saveLoc <- file.path(tempdir(), "extractDatabaseToCsv")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+#' results <- runPlp(
+#'   plpData,
+#'   outcomeId = 3,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = FALSE
+#'   ),
+#'   saveDirectory = saveLoc
+#' )
 #' # now upload the results to a sqlite database
 #' databasePath <- insertResultsToSqlite(saveLoc)
 #' # now extract the results to csv
-#' connectionDetails <- 
-#'   DatabaseConnector::createConnectionDetails(dbms = "sqlite", 
-#'                                              server = databasePath)
+#' connectionDetails <- DatabaseConnector::createConnectionDetails(
+#'   dbms = "sqlite",
+#'   server = databasePath
+#' )
 #' extractDatabaseToCsv(
 #'   connectionDetails = connectionDetails,
 #'   csvFolder = file.path(saveLoc, "csv")

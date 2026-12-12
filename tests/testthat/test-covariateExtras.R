@@ -106,6 +106,7 @@ test_that("extraction works", {
     covariateSettings = covSet,
     aggregated = FALSE
   )
+  withr::defer(Andromeda::close(covs))
 
   expect_equal(1, covs$covariateRef %>% dplyr::tally() %>% dplyr::pull())
   expect_equal(as.double(covs$covariateRef %>% dplyr::select("covariateId") %>% dplyr::collect()), covSet$covariateId)
@@ -180,7 +181,7 @@ cohortCovariateSettingsFor <- function(count = FALSE, ageInteraction = FALSE,
   )
 }
 
-test_that("cohort covariate value multiplies count and age interactions", {
+test_that("cohort covariate values, metadata, and reportedAnalysisId work across count and age interactions", {
   connection <- createCohortCovariateTestDb(
     targetRows = data.frame(rowId = 1, subjectId = 1, cohortId = 1, startDate = "2020-06-01"),
     covariateRows = data.frame(
@@ -192,19 +193,42 @@ test_that("cohort covariate value multiplies count and age interactions", {
 
   age <- 2020 - 1960
   cases <- list(
-    list(args = list(), expected = 1),
-    list(args = list(count = TRUE), expected = 3),
-    list(args = list(ageInteraction = TRUE), expected = age),
-    list(args = list(lnAgeInteraction = TRUE), expected = log(age)),
-    list(args = list(count = TRUE, ageInteraction = TRUE), expected = 3 * age),
-    list(args = list(count = TRUE, lnAgeInteraction = TRUE), expected = 3 * log(age))
+    list(args = list(), expected = 1, isBinary = "Y", analysisId = 456),
+    list(args = list(count = TRUE), expected = 3, isBinary = "N", analysisId = 1456),
+    list(args = list(ageInteraction = TRUE), expected = age, isBinary = "N", analysisId = 1456),
+    list(args = list(lnAgeInteraction = TRUE), expected = log(age), isBinary = "N", analysisId = 1456),
+    list(args = list(count = TRUE, ageInteraction = TRUE), expected = 3 * age, isBinary = "N", analysisId = 1456),
+    list(args = list(count = TRUE, lnAgeInteraction = TRUE), expected = 3 * log(age), isBinary = "N", analysisId = 1456)
   )
   for (case in cases) {
     settings <- do.call(cohortCovariateSettingsFor, case$args)
     extracted <- extractCohortCovariate(connection, settings)
     expect_equal(nrow(extracted$covariates), 1)
     expect_equal(as.numeric(extracted$covariates$covariateValue), case$expected, tolerance = 1e-8)
+    expect_equal(extracted$analysisRef$isBinary, case$isBinary)
+    expect_equal(extracted$analysisRef$missingMeansZero, "Y")
+    expect_equal(extracted$analysisRef$analysisId, case$analysisId)
+    expect_equal(as.numeric(extracted$covariateRef$analysisId), case$analysisId)
+    # The covariateId formula is unchanged so stored models keep matching.
+    expect_equal(as.numeric(extracted$covariateRef$covariateId), settings$covariateId)
   }
+
+  binaryCustomId <- extractCohortCovariate(
+    connection, cohortCovariateSettingsFor(analysisId = 789)
+  )
+  expect_equal(binaryCustomId$analysisRef$analysisId, 789)
+
+  # reportedAnalysisId stored in settings takes precedence, with fallback for older saved settings
+  settings <- cohortCovariateSettingsFor(count = TRUE)
+  settings$reportedAnalysisId <- 1999
+  result <- extractCohortCovariate(connection, settings)
+  expect_equal(result$covariateRef$analysisId, 1999)
+  expect_equal(result$analysisRef$analysisId, 1999)
+
+  settings$reportedAnalysisId <- NULL
+  result <- extractCohortCovariate(connection, settings)
+  expect_equal(result$covariateRef$analysisId, 1456)
+  expect_equal(result$analysisRef$isBinary, "N")
 })
 
 test_that("getCohortCovariateData restricts rows to the requested target cohorts", {
@@ -231,41 +255,6 @@ test_that("getCohortCovariateData restricts rows to the requested target cohorts
   # cohortIds has a default so the documented direct call without it keeps working.
   withoutCohortIds <- extractCohortCovariate(connection, settings)
   expect_equal(as.numeric(withoutCohortIds$covariates$rowId), 2)
-})
-
-test_that("cohort covariate metadata marks counts and interactions as non-binary", {
-  connection <- createCohortCovariateTestDb(
-    targetRows = data.frame(rowId = 1, subjectId = 1, cohortId = 1, startDate = "2020-06-01"),
-    covariateRows = data.frame(subjectId = 1, cohortId = 2, startDate = "2020-05-20")
-  )
-  on.exit(DatabaseConnector::disconnect(connection))
-
-  nonBinaryCases <- list(
-    list(count = TRUE),
-    list(ageInteraction = TRUE),
-    list(lnAgeInteraction = TRUE),
-    list(count = TRUE, ageInteraction = TRUE)
-  )
-  for (args in nonBinaryCases) {
-    settings <- do.call(cohortCovariateSettingsFor, args)
-    extracted <- extractCohortCovariate(connection, settings)
-    expect_equal(extracted$analysisRef$isBinary, "N")
-    expect_equal(extracted$analysisRef$missingMeansZero, "Y")
-    expect_equal(extracted$analysisRef$analysisId, 1456)
-    expect_equal(as.numeric(extracted$covariateRef$analysisId), 1456)
-    # The covariateId formula is unchanged so stored models keep matching.
-    expect_equal(as.numeric(extracted$covariateRef$covariateId), settings$covariateId)
-  }
-
-  binary <- extractCohortCovariate(connection, cohortCovariateSettingsFor())
-  expect_equal(binary$analysisRef$isBinary, "Y")
-  expect_equal(binary$analysisRef$analysisId, 456)
-  expect_equal(as.numeric(binary$covariateRef$analysisId), 456)
-
-  binaryCustomId <- extractCohortCovariate(
-    connection, cohortCovariateSettingsFor(analysisId = 789)
-  )
-  expect_equal(binaryCustomId$analysisRef$analysisId, 789)
 })
 
 test_that("normalizers scale count covariates and leave binary cohort covariates alone", {
@@ -313,11 +302,15 @@ test_that("normalizers scale count covariates and leave binary cohort covariates
     return(values)
   }
 
-  minMax <- minMaxNormalize(makeTrainData(), createNormalizer(type = "minmax"))
+  minMaxTrain <- makeTrainData()
+  withr::defer(Andromeda::close(minMaxTrain$covariateData))
+  minMax <- minMaxNormalize(minMaxTrain, createNormalizer(type = "minmax"))
   expect_equal(valuesFor(minMax, binarySettings$covariateId), c(1, 1, 1))
   expect_equal(valuesFor(minMax, countSettings$covariateId), c(0, 0.5, 1))
 
-  robust <- robustNormalize(makeTrainData(), createNormalizer(type = "robust", settings = list(clip = FALSE)))
+  robustTrain <- makeTrainData()
+  withr::defer(Andromeda::close(robustTrain$covariateData))
+  robust <- robustNormalize(robustTrain, createNormalizer(type = "robust", settings = list(clip = FALSE)))
   expect_equal(valuesFor(robust, binarySettings$covariateId), c(1, 1, 1))
   expect_equal(valuesFor(robust, countSettings$covariateId), c(-1, 0, 1))
 })
@@ -335,26 +328,6 @@ test_that("cohort covariate settings record the analysisId reported in covariate
   expect_equal(custom$reportedAnalysisId, 1668)
   roundTrip <- ParallelLogger::convertJsonToSettings(ParallelLogger::convertSettingsToJson(custom))
   expect_equal(roundTrip$reportedAnalysisId, 1668)
-})
-
-test_that("getCohortCovariateData reports the analysisId stored in the settings", {
-  connection <- createCohortCovariateTestDb(
-    targetRows = data.frame(rowId = 1, subjectId = 1, cohortId = 1, startDate = "2020-06-01"),
-    covariateRows = data.frame(subjectId = 1, cohortId = 2, startDate = "2020-05-20")
-  )
-  on.exit(DatabaseConnector::disconnect(connection))
-
-  settings <- cohortCovariateSettingsFor(count = TRUE)
-  settings$reportedAnalysisId <- 1999
-  result <- extractCohortCovariate(connection, settings)
-  expect_equal(result$covariateRef$analysisId, 1999)
-  expect_equal(result$analysisRef$analysisId, 1999)
-
-  # settings saved before reportedAnalysisId existed
-  settings$reportedAnalysisId <- NULL
-  result <- extractCohortCovariate(connection, settings)
-  expect_equal(result$covariateRef$analysisId, 1456)
-  expect_equal(result$analysisRef$isBinary, "N")
 })
 
 test_that("mergeDuplicateAnalysisRef keeps one row per analysisId so aggregation counts covariates once", {
@@ -422,6 +395,7 @@ test_that("getPlpData keeps one analysisRef row per analysisId for several cohor
     ),
     restrictPlpDataSettings = createRestrictPlpDataSettings()
   )
+  withr::defer(Andromeda::close(plpDataCohorts$covariateData))
   analysisRef <- as.data.frame(dplyr::collect(plpDataCohorts$covariateData$analysisRef))
   expect_equal(anyDuplicated(analysisRef$analysisId), 0)
   expect_true(all(c(456, 1456) %in% analysisRef$analysisId))

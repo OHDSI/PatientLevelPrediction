@@ -33,15 +33,22 @@ Plot the F1 measure efficiency frontier using the sparse thresholdSummary data f
 Create a plot showing the F1 measure efficiency frontier using the sparse thresholdSummary data frame
 }
 \examples{
-\dontshow{if (rlang::is_installed("ggplot2")) withAutoprint(\{ # examplesIf}
-\donttest{ \dontshow{ # takes too long }
-data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-saveLoc <- file.path(tempdir(), "plotF1Measure")
-results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-plotF1Measure(results)
-# clean up
-unlink(saveLoc, recursive = TRUE)
+\dontshow{if (rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")) withAutoprint(\{ # examplesIf}
+\donttest{
+set.seed(42)
+n <- 200
+value <- stats::runif(n)
+prediction <- data.frame(
+  rowId = seq_len(n),
+  value = value,
+  outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+  ageYear = sample(25:75, n, replace = TRUE),
+  gender = sample(c(8507, 8532), n, replace = TRUE),
+  evaluationType = "Test"
+)
+attr(prediction, "metaData") <- list(modelType = "binary")
+plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
+plotF1Measure(plpResult)
 }
 \dontshow{\}) # examplesIf}
 }

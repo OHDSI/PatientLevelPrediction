@@ -446,13 +446,23 @@ test_that("fold states are saved for models that allow it, and the search resume
   set.seed(5)
   uninterrupted <- runSearch(fixture, grid, analysisPath = NULL)
 
+  # Run the crashing parallel search once, then clone its checkpoint directory
+  # to test resuming with both 1 and 2 fold workers.
+  basePath <- withr::local_tempdir()
+  calls$stopCandidate <- 3
+  set.seed(5)
+  expect_error(runSearch(fixture, grid, analysisPath = basePath, foldWorkers = 2), "simulated crash")
+  expect_equal(savedCandidates(basePath), 2)
+  calls$stopCandidate <- NULL
+
   for (workers in 1:2) {
     path <- withr::local_tempdir()
-    calls$stopCandidate <- 3
-    set.seed(5)
-    expect_error(runSearch(fixture, grid, analysisPath = path, foldWorkers = 2), "simulated crash")
-    expect_equal(savedCandidates(path), 2)
-    calls$stopCandidate <- NULL
+    copied <- file.copy(
+      file.path(basePath, "hyperparameterSearch"),
+      path,
+      recursive = TRUE
+    )
+    stopifnot(isTRUE(copied))
     capture.output(resumed <- runSearch(fixture, grid, analysisPath = path, foldWorkers = workers))
     expectSameSearch(resumed, uninterrupted)
     # the warm starts after the resume come from each fold's own saved state

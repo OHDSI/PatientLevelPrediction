@@ -112,23 +112,41 @@ insertRunPlpToSqlite <- function(
 #'
 #' @return
 #' Returns the location of the sqlite database file
-#' @examplesIf rlang::is_installed("RSQLite") && rlang::is_installed("Eunomia") && rlang::is_installed("curl") && curl::has_internet()
+#' @examplesIf rlang::is_installed("RSQLite")
 #' \donttest{ \dontshow{ # takes too long }
-#' plpData <- getEunomiaPlpData()
+#' data("simulationProfile")
+#' plpData <- simulatePlpData(simulationProfile, n = 150, seed = 42)
 #' saveLoc <- file.path(tempdir(), "insertResultsToSqlite")
-#' results <- runPlp(plpData, outcomeId = 3, analysisId = 1, saveDirectory = saveLoc)
-#' databaseFile <- insertResultsToSqlite(saveLoc, cohortDefinitions = NULL, 
-#'                                       sqliteLocation = file.path(saveLoc, "sqlite"))
+#' results <- runPlp(
+#'   plpData,
+#'   outcomeId = 3,
+#'   analysisId = 1,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = FALSE
+#'   ),
+#'   saveDirectory = saveLoc
+#' )
+#' databaseFile <- insertResultsToSqlite(
+#'   saveLoc,
+#'   cohortDefinitions = NULL,
+#'   sqliteLocation = file.path(saveLoc, "sqlite")
+#' )
 #' # check there is some data in the database
-#' library(DatabaseConnector)
-#' connectionDetails <- createConnectionDetails(
+#' connectionDetails <- DatabaseConnector::createConnectionDetails(
 #'   dbms = "sqlite",
-#'   server = databaseFile)
-#' conn <- connect(connectionDetails)
+#'   server = databaseFile
+#' )
+#' conn <- DatabaseConnector::connect(connectionDetails)
 #' # All tables should be created
-#' getTableNames(conn, databaseSchema = "main")
+#' DatabaseConnector::getTableNames(conn, databaseSchema = "main")
 #' # There is data in the tables
-#' querySql(conn, "SELECT * FROM main.model_designs limit 10")
+#' DatabaseConnector::querySql(conn, "SELECT * FROM main.model_designs limit 10")
+#' DatabaseConnector::disconnect(conn)
 #' # clean up
 #' unlink(saveLoc, recursive = TRUE)
 #' }
@@ -207,24 +225,29 @@ insertResultsToSqlite <- function(
 #'
 #' @return
 #' Returns NULL but creates or deletes the required tables in the specified database schema(s).
-#' @examplesIf rlang::is_installed("RSQLite")
-#' # create a sqlite database with the PatientLevelPrediction result tables
-#' connectionDetails <- DatabaseConnector::createConnectionDetails(
-#'   dbms = "sqlite",
-#'   server = file.path(tempdir(), "test.sqlite"))
-#' createPlpResultTables(connectionDetails = connectionDetails,
-#'                       targetDialect = "sqlite",
-#'                       resultSchema = "main",
-#'                       tablePrefix = "plp_")
-#' # delete the tables
-#' createPlpResultTables(connectionDetails = connectionDetails,
-#'                       targetDialect = "sqlite",
-#'                       resultSchema = "main",
-#'                       deleteTables = TRUE,
-#'                       createTables = FALSE,
-#'                       tablePrefix = "plp_")
-#' # clean up the database file
-#' unlink(file.path(tempdir(), "test.sqlite"))
+#' @examples
+#' \donttest{
+#' if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager")) {
+#'   # create a sqlite database with the PatientLevelPrediction result tables
+#'   dbFile <- tempfile(fileext = ".sqlite")
+#'   connectionDetails <- DatabaseConnector::createConnectionDetails(
+#'     dbms = "sqlite",
+#'     server = dbFile)
+#'   createPlpResultTables(connectionDetails = connectionDetails,
+#'                         targetDialect = "sqlite",
+#'                         resultSchema = "main",
+#'                         tablePrefix = "plp_")
+#'   # delete the tables
+#'   createPlpResultTables(connectionDetails = connectionDetails,
+#'                         targetDialect = "sqlite",
+#'                         resultSchema = "main",
+#'                         deleteTables = TRUE,
+#'                         createTables = FALSE,
+#'                         tablePrefix = "plp_")
+#'   # clean up the database file
+#'   unlink(dbFile)
+#' }
+#' }
 #' @export
 createPlpResultTables <- function(
     connectionDetails,
@@ -1227,49 +1250,33 @@ deleteTables <- function(
   ))
 
 
-  for (tb in tableNames) {
-    if (tb %in% alltables) {
-      if (targetDialect != "sqlite") {
-        sql <- "TRUNCATE TABLE @my_schema.@table"
-        sql <- SqlRender::render(
-          sql,
-          my_schema = databaseSchema,
-          table = tb
-        )
-        sql <- SqlRender::translate(
-          sql,
-          targetDialect = targetDialect,
-          tempEmulationSchema = tempEmulationSchema
-        )
-        DatabaseConnector::executeSql(conn, sql)
-      } else {
-        sql <- "DELETE FROM @my_schema.@table"
-        sql <- SqlRender::render(
-          sql,
-          my_schema = databaseSchema,
-          table = tb
-        )
-        sql <- SqlRender::translate(
-          sql,
-          targetDialect = targetDialect,
-          tempEmulationSchema = tempEmulationSchema
-        )
-        DatabaseConnector::executeSql(conn, sql)
-      }
-      sql <- "DROP TABLE @my_schema.@table"
-      sql <- SqlRender::render(
-        sql,
-        my_schema = databaseSchema,
-        table = tb
-      )
-      sql <- SqlRender::translate(
-        sql,
-        targetDialect = targetDialect,
-        tempEmulationSchema = tempEmulationSchema
-      )
-      DatabaseConnector::executeSql(conn, sql)
-    }
+  tablesToDelete <- tableNames[tableNames %in% alltables]
+  if (length(tablesToDelete) == 0L) {
+    return(invisible(NULL))
   }
+  clearVerb <- if (targetDialect != "sqlite") "TRUNCATE TABLE" else "DELETE FROM"
+  statements <- unlist(lapply(tablesToDelete, function(tb) {
+    c(
+      paste0(clearVerb, " @my_schema.", tb, ";"),
+      paste0("DROP TABLE @my_schema.", tb, ";")
+    )
+  }))
+  sql <- paste(statements, collapse = "\n")
+  sql <- SqlRender::render(
+    sql,
+    my_schema = databaseSchema
+  )
+  sql <- SqlRender::translate(
+    sql,
+    targetDialect = targetDialect,
+    tempEmulationSchema = tempEmulationSchema
+  )
+  DatabaseConnector::executeSql(
+    conn,
+    sql,
+    progressBar = FALSE,
+    reportOverallTime = FALSE
+  )
 }
 
 

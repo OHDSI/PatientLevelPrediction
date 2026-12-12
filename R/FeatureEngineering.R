@@ -181,24 +181,67 @@ implicitZeroCovariateIds <- function(data) {
 # append of every population row and covariate pair that has no stored value.
 addImplicitZeros <- function(data, covariateIds) {
   rowIds <- populationRowIds(data)
-  if (length(covariateIds) == 0 || is.null(rowIds)) {
+  covariateIds <- unique(covariateIds)
+  if (length(covariateIds) == 0 || is.null(rowIds) || length(rowIds) == 0) {
     return(invisible(NULL))
   }
   covariateData <- data$covariateData
+  if (as.double(length(rowIds)) * as.double(length(covariateIds)) <= 5e5) {
+    existing <- withTempAndromedaTable(
+      covariateData,
+      "izrow",
+      data.frame(rowId = rowIds),
+      function(rowTbl) {
+        covariateData$covariates %>%
+          dplyr::filter(.data$covariateId %in% !!covariateIds) %>%
+          dplyr::semi_join(rowTbl, by = "rowId") %>%
+          dplyr::select("rowId", "covariateId") %>%
+          dplyr::collect()
+      }
+    )
+    nRows <- length(rowIds)
+    nCovs <- length(covariateIds)
+    present <- matrix(FALSE, nrow = nRows, ncol = nCovs)
+    if (nrow(existing) > 0L) {
+      rIdx <- matchIds(existing$rowId, rowIds)
+      cIdx <- matchIds(existing$covariateId, covariateIds)
+      valid <- !is.na(rIdx) & !is.na(cIdx)
+      if (any(valid)) {
+        present[cbind(rIdx[valid], cIdx[valid])] <- TRUE
+      }
+    }
+    missIdx <- which(!present, arr.ind = TRUE)
+    if (nrow(missIdx) > 0L) {
+      Andromeda::appendToTable(
+        covariateData$covariates,
+        data.frame(
+          rowId = rowIds[missIdx[, 1L]],
+          covariateId = covariateIds[missIdx[, 2L]],
+          covariateValue = rep(0, nrow(missIdx))
+        )
+      )
+    }
+    return(invisible(NULL))
+  }
   # not named rowId: in a join of two tables DuckDB's implicit rowid column
   # would make it ambiguous
-  covariateData$populationRows <- data.frame(personRowId = rowIds, joinKey = 1L)
-  on.exit(covariateData$populationRows <- NULL, add = TRUE)
-  covariateData$implicitZeroIds <- data.frame(covariateId = covariateIds, joinKey = 1L)
-  on.exit(covariateData$implicitZeroIds <- NULL, add = TRUE)
-  zeros <- covariateData$populationRows %>%
-    dplyr::inner_join(covariateData$implicitZeroIds, by = "joinKey") %>%
-    dplyr::anti_join(
-      covariateData$covariates %>% dplyr::select(personRowId = "rowId", "covariateId"),
-      by = c("personRowId", "covariateId")
-    ) %>%
-    dplyr::transmute(rowId = .data$personRowId, covariateId = .data$covariateId, covariateValue = 0)
-  Andromeda::appendToTable(covariateData$covariates, zeros)
+  withTempAndromedaTables(
+    covariateData,
+    list(
+      pop = data.frame(personRowId = rowIds, joinKey = 1L),
+      covs = data.frame(covariateId = covariateIds, joinKey = 1L)
+    ),
+    function(tbls) {
+      zeros <- tbls$pop %>%
+        dplyr::inner_join(tbls$covs, by = "joinKey") %>%
+        dplyr::anti_join(
+          covariateData$covariates %>% dplyr::select(personRowId = "rowId", "covariateId"),
+          by = c("personRowId", "covariateId")
+        ) %>%
+        dplyr::transmute(rowId = .data$personRowId, covariateId = .data$covariateId, covariateValue = 0)
+      Andromeda::appendToTable(covariateData$covariates, zeros)
+    }
+  )
   return(invisible(NULL))
 }
 
@@ -210,8 +253,12 @@ removeCovariates <- function(covariateData, covariateIds) {
   }
   covariateData$covariates <- covariateData$covariates %>%
     dplyr::filter(!.data$covariateId %in% !!covariateIds)
-  covariateData$covariateRef <- covariateData$covariateRef %>%
-    dplyr::filter(!.data$covariateId %in% !!covariateIds)
+  covariateRef <- dplyr::collect(covariateData$covariateRef)
+  covariateData$covariateRef <- covariateRef[
+    is.na(covariateRef$covariateId) | !covariateRef$covariateId %in% covariateIds,
+    ,
+    drop = FALSE
+  ]
   invisible(NULL)
 }
 
@@ -536,22 +583,15 @@ splineMap <- function(
     Boundary.knots = knots[c(1, length(knots))]
   )
 
-  data$covariateData$covariates <- data$covariateData$covariates %>%
-    dplyr::filter(.data$covariateId != !!covariateId)
-
-  # get the covariate name
-  details <- data$covariateData$covariateRef %>%
-    dplyr::filter(.data$covariateId == !!covariateId) %>%
-    as.data.frame()
-  covariateName <- details$covariateName
-
-  data$covariateData$covariateRef <- data$covariateData$covariateRef %>%
-    dplyr::filter(.data$covariateId != !!covariateId)
+  # read covariateRef and allocate IDs before modifying data, so an ID
+  # collision error leaves data$covariateData unchanged
+  refDf <- dplyr::collect(data$covariateData$covariateRef)
+  isSource <- !is.na(refDf$covariateId) & refDf$covariateId == covariateId
+  covariateName <- refDf$covariateName[isSource]
+  refKept <- refDf[!isSource, , drop = FALSE]
 
   if (is.null(componentIds)) {
-    existingIds <- if (checkCollisions) {
-      data$covariateData$covariateRef %>% dplyr::pull(.data$covariateId)
-    }
+    existingIds <- if (checkCollisions) refKept$covariateId
     componentIds <- allocateSplineIds(
       covariateId = covariateId,
       analysisId = analysisId,
@@ -560,31 +600,39 @@ splineMap <- function(
     )
   }
 
-  # add the spline columns
-  for (i in 1:ncol(designMatrix)) {
-    Andromeda::appendToTable(
-      tbl = data$covariateData$covariates,
-      data = data.frame(
-        rowId = measurements$rowId,
-        covariateId = componentIds[i],
-        covariateValue = designMatrix[, i]
-      )
-    )
-  }
+  data$covariateData$covariates <- data$covariateData$covariates %>%
+    dplyr::filter(.data$covariateId != !!covariateId)
 
-  # add the covariates to the ref table
+  # add the spline columns in one write
   Andromeda::appendToTable(
-    tbl = data$covariateData$covariateRef,
+    tbl = data$covariateData$covariates,
     data = data.frame(
-      covariateId = componentIds,
-      covariateName = paste(
-        paste0(covariateName, " spline component "),
-        1:ncol(designMatrix)
-      ),
-      conceptId = 0,
-      analysisId = analysisId
+      rowId = rep(measurements$rowId, times = ncol(designMatrix)),
+      covariateId = rep(componentIds, each = nrow(designMatrix)),
+      covariateValue = as.numeric(designMatrix)
     )
   )
+
+  # write updated covariateRef
+  newRef <- data.frame(
+    covariateId = componentIds,
+    covariateName = paste(
+      paste0(covariateName, " spline component "),
+      seq_len(ncol(designMatrix))
+    ),
+    conceptId = 0,
+    analysisId = analysisId
+  )
+  if (any(vapply(refKept, inherits, logical(1), "integer64"))) {
+    data$covariateData$covariateRef <- data$covariateData$covariateRef %>%
+      dplyr::filter(is.na(.data$covariateId) | .data$covariateId != !!covariateId)
+    Andromeda::appendToTable(
+      tbl = data$covariateData$covariateRef,
+      data = newRef
+    )
+  } else {
+    data$covariateData$covariateRef <- dplyr::bind_rows(refKept, newRef)
+  }
 
   # add analysisRef for the first time a spline is added
   analysisRef <- data$covariateData$analysisRef %>% as.data.frame()
@@ -827,10 +875,10 @@ univariateFeatureSelection <- function(
   }
 
   trainData$covariateData$covariates <- trainData$covariateData$covariates %>%
-    dplyr::filter(.data$covariateId %in% covariateIdsInclude)
+    dplyr::filter(.data$covariateId %in% !!covariateIdsInclude)
 
-  trainData$covariateData$covariateRef <- trainData$covariateData$covariateRef %>%
-    dplyr::filter(.data$covariateId %in% covariateIdsInclude)
+  refDf <- as.data.frame(dplyr::collect(trainData$covariateData$covariateRef))
+  trainData$covariateData$covariateRef <- refDf[refDf$covariateId %in% covariateIdsInclude, , drop = FALSE]
 
   trainData <- recordFeatureEngineeringStep(
     trainData,
@@ -883,10 +931,10 @@ randomForestFeatureSelection <- function(
   }
 
   trainData$covariateData$covariates <- trainData$covariateData$covariates %>%
-    dplyr::filter(.data$covariateId %in% covariateIdsInclude)
+    dplyr::filter(.data$covariateId %in% !!covariateIdsInclude)
 
-  trainData$covariateData$covariateRef <- trainData$covariateData$covariateRef %>%
-    dplyr::filter(.data$covariateId %in% covariateIdsInclude)
+  refDf <- as.data.frame(dplyr::collect(trainData$covariateData$covariateRef))
+  trainData$covariateData$covariateRef <- refDf[refDf$covariateId %in% covariateIdsInclude, , drop = FALSE]
 
   trainData <- recordFeatureEngineeringStep(
     trainData,
@@ -1044,15 +1092,19 @@ minMaxNormalize <- function(trainData, featureEngineeringSettings, done = FALSE)
 
     minMaxs <- minMaxStatistics(outData$covariateData$covariates, continousFeatures)
     attr(featureEngineeringSettings, "minMaxs") <- minMaxs
-    outData$covariateData$minMaxs <- minMaxs
-    on.exit(outData$covariateData$minMaxs <- NULL, add = TRUE)
     if (NROW(minMaxs) > 0 || length(implicitZeroIds) > 0) {
-      outData$covariateData$covariates <- dropStoredZeros(
-        applyMinMax(outData$covariateData$covariates, outData$covariateData$minMaxs),
-        implicitZeroIds
+      withTempAndromedaTable(
+        outData$covariateData,
+        "minmax",
+        minMaxs,
+        function(minMaxTbl) {
+          outData$covariateData$covariates <- dropStoredZeros(
+            applyMinMax(outData$covariateData$covariates, minMaxTbl),
+            implicitZeroIds
+          )
+        }
       )
     }
-    outData$covariateData$minMaxs <- NULL
     done <- TRUE
   } else {
     ParallelLogger::logInfo("Applying min-max normalization of continuous features to test data")
@@ -1061,12 +1113,17 @@ minMaxNormalize <- function(trainData, featureEngineeringSettings, done = FALSE)
     addImplicitZeros(outData, implicitZeroIds)
     # apply the normalization to test data by using saved normalization values
     minMaxs <- restoreSavedTable(attr(featureEngineeringSettings, "minMaxs"))
-    outData$covariateData$minMaxs <- minMaxs
-    on.exit(outData$covariateData$minMaxs <- NULL, add = TRUE)
     if (NROW(minMaxs) > 0 || length(implicitZeroIds) > 0) {
-      outData$covariateData$covariates <- dropStoredZeros(
-        applyMinMax(outData$covariateData$covariates, outData$covariateData$minMaxs),
-        implicitZeroIds
+      withTempAndromedaTable(
+        outData$covariateData,
+        "minmax",
+        minMaxs,
+        function(minMaxTbl) {
+          outData$covariateData$covariates <- dropStoredZeros(
+            applyMinMax(outData$covariateData$covariates, minMaxTbl),
+            implicitZeroIds
+          )
+        }
       )
     }
   }
@@ -1117,15 +1174,20 @@ robustNormalize <- function(trainData, featureEngineeringSettings, done = FALSE)
 
     quantiles <- robustStatistics(outData$covariateData$covariates, continousFeatures)
     attr(featureEngineeringSettings, "quantiles") <- quantiles
-    outData$covariateData$quantiles <- quantiles
-    on.exit(outData$covariateData$quantiles <- NULL, add = TRUE)
     if (NROW(quantiles) > 0 || length(implicitZeroIds) > 0) {
-      outData$covariateData$covariates <- dropStoredZeros(
-        applyRobust(
-          outData$covariateData$covariates, outData$covariateData$quantiles,
-          clip = featureEngineeringSettings$settings$clip
-        ),
-        implicitZeroIds
+      withTempAndromedaTable(
+        outData$covariateData,
+        "quantiles",
+        quantiles,
+        function(quantilesTbl) {
+          outData$covariateData$covariates <- dropStoredZeros(
+            applyRobust(
+              outData$covariateData$covariates, quantilesTbl,
+              clip = featureEngineeringSettings$settings$clip
+            ),
+            implicitZeroIds
+          )
+        }
       )
     }
     done <- TRUE
@@ -1136,15 +1198,20 @@ robustNormalize <- function(trainData, featureEngineeringSettings, done = FALSE)
     addImplicitZeros(outData, implicitZeroIds)
     # apply the normalization to test data by using saved normalization values
     quantiles <- restoreSavedTable(attr(featureEngineeringSettings, "quantiles"))
-    outData$covariateData$quantiles <- quantiles
-    on.exit(outData$covariateData$quantiles <- NULL, add = TRUE)
     if (NROW(quantiles) > 0 || length(implicitZeroIds) > 0) {
-      outData$covariateData$covariates <- dropStoredZeros(
-        applyRobust(
-          outData$covariateData$covariates, outData$covariateData$quantiles,
-          clip = featureEngineeringSettings$settings$clip
-        ),
-        implicitZeroIds
+      withTempAndromedaTable(
+        outData$covariateData,
+        "quantiles",
+        quantiles,
+        function(quantilesTbl) {
+          outData$covariateData$covariates <- dropStoredZeros(
+            applyRobust(
+              outData$covariateData$covariates, quantilesTbl,
+              clip = featureEngineeringSettings$settings$clip
+            ),
+            implicitZeroIds
+          )
+        }
       )
     }
   }
@@ -1168,27 +1235,34 @@ robustNormalize <- function(trainData, featureEngineeringSettings, done = FALSE)
 #' @param threshold The minimum fraction of the training data that must have a
 #' feature for it to be included
 #' @return An object of class \code{featureEngineeringSettings}
-#' @examplesIf rlang::is_installed("Eunomia") && rlang::is_installed("curl") && curl::has_internet()
+#' @examples
 #' \donttest{ \dontshow{ # takes too long }
-#' # create a rare feature remover that removes features that are present in less
-#' # than 1% of the population
-#' rareFeatureRemover <- createRareFeatureRemover(threshold = 0.01)
-#' plpData <- getEunomiaPlpData()
+#' # create a rare feature remover that removes features present in less
+#' # than 5% of the population
+#' rareFeatureRemover <- createRareFeatureRemover(threshold = 0.05)
+#' data("simulationProfile")
+#' plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 #' analysisId <- "rareFeatureRemover"
 #' saveLocation <- file.path(tempdir(), analysisId)
 #' results <- runPlp(
 #'   plpData = plpData,
 #'   featureEngineeringSettings = rareFeatureRemover,
 #'   outcomeId = 3,
-#'  executeSettings = createExecuteSettings(
-#'    runModelDevelopment = TRUE,
-#'    runSplitData = TRUE,
-#'    runFeatureEngineering = TRUE),
-#'  saveDirectory = saveLocation,
-#'  analysisId = analysisId)
-#' # clean up 
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   executeSettings = createExecuteSettings(
+#'     runModelDevelopment = TRUE,
+#'     runSplitData = TRUE,
+#'     runFeatureEngineering = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runCovariateSummary = FALSE
+#'   ),
+#'   saveDirectory = saveLocation,
+#'   analysisId = analysisId
+#' )
+#' # clean up
 #' unlink(saveLocation, recursive = TRUE)
-#' } 
+#' }
 #' @export
 createRareFeatureRemover <- function(threshold = 0.001) {
   checkIsClass(threshold, c("numeric"))

@@ -22,12 +22,13 @@ Saves the plp model
 Saves the plp model to a user specificed folder
 }
 \examples{
-\donttest{ \dontshow{ # takes too long }
-data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+\donttest{
+plpModel <- createGlmModel(
+  coefficients = data.frame(covariateId = c(1002, 8532001), coefficient = c(0.05, 0.3)),
+  intercept = -2
+)
 saveLoc <- file.path(tempdir(), "savePlpModel")
-plpResult <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-path <- savePlpModel(plpResult$model, file.path(saveLoc, "savedModel"))
+path <- savePlpModel(plpModel, file.path(saveLoc, "savedModel"))
 # show the saved model
 dir(path, full.names = TRUE)
 

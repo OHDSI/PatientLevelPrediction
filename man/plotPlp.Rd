@@ -24,15 +24,35 @@ Plot all the PatientLevelPrediction plots
 Create a directory with all the plots
 }
 \examples{
-\dontshow{if (rlang::is_installed("ggplot2")) withAutoprint(\{ # examplesIf}
-\donttest{ \dontshow{ # takes too long }
-data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-saveLoc <- file.path(tempdir(), "plotPlp")
-results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-plotPlp(results)
-# clean up
-unlink(saveLoc, recursive = TRUE)
+\dontshow{if (rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")) withAutoprint(\{ # examplesIf}
+\donttest{
+set.seed(42)
+n <- 200
+value <- stats::runif(n)
+prediction <- data.frame(
+  rowId = seq_len(n),
+  value = value,
+  outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+  ageYear = sample(25:75, n, replace = TRUE),
+  gender = sample(c(8507, 8532), n, replace = TRUE),
+  evaluationType = "Test"
+)
+attr(prediction, "metaData") <- list(modelType = "binary")
+plpResult <- list(
+  performanceEvaluation = evaluatePlp(prediction),
+  prediction = prediction,
+  covariateSummary = data.frame(
+    covariateId = 1:10,
+    WithOutcome_CovariateMean = seq(0.1, 0.9, length.out = 10),
+    WithNoOutcome_CovariateMean = seq(0.05, 0.85, length.out = 10),
+    TrainWithOutcome_CovariateMean = seq(0.1, 0.9, length.out = 10),
+    TestWithOutcome_CovariateMean = seq(0.12, 0.88, length.out = 10),
+    TrainWithNoOutcome_CovariateMean = seq(0.05, 0.85, length.out = 10),
+    TestWithNoOutcome_CovariateMean = seq(0.06, 0.84, length.out = 10),
+    covariateValue = c(0.5, -0.3, rep(0, 8))
+  )
+)
+plotPlp(plpResult)
 }
 \dontshow{\}) # examplesIf}
 }

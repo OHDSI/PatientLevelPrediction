@@ -22,9 +22,21 @@ Load the main results from json/csv files into a runPlp object
 \examples{
 \donttest{ \dontshow{ # takes too long }
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 saveLoc <- file.path(tempdir(), "loadPlpShareable")
-results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+results <- runPlp(
+  plpData,
+  outcomeId = 3,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  executeSettings = createExecuteSettings(
+    runSplitData = TRUE,
+    runPreprocessData = FALSE,
+    runModelDevelopment = TRUE,
+    runCovariateSummary = TRUE
+  ),
+  saveDirectory = saveLoc
+)
 savePlpShareable(results, saveLoc)
 dir(saveLoc)
 loadedResults <- loadPlpShareable(saveLoc)

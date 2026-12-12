@@ -33,13 +33,13 @@ Create a plot showing the variable importance scatterplot
 }
 \examples{
 \dontshow{if (rlang::is_installed("ggplot2")) withAutoprint(\{ # examplesIf}
-\donttest{ \dontshow{ # takes too long }
-data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-saveLoc <- file.path(tempdir(), "plotVariableScatterplot")
-results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-plotVariableScatterplot(results$covariateSummary)
-# clean up
+\donttest{
+covariateSummary <- data.frame(
+  WithOutcome_CovariateMean = seq(0.1, 0.9, length.out = 10),
+  WithNoOutcome_CovariateMean = seq(0.05, 0.85, length.out = 10),
+  covariateValue = c(0.5, -0.3, rep(0, 8))
+)
+plotVariableScatterplot(covariateSummary)
 }
 \dontshow{\}) # examplesIf}
 }

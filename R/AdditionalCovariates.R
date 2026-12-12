@@ -154,14 +154,10 @@ getCohortCovariateData <- function(
   analysisId <- covariateSettings$reportedAnalysisId %||%
     reportedCohortCovariateAnalysisId(covariateSettings$analysisId, isBinary)
 
-  # Construct covariate reference:
-  sql <- "select @covariate_id as covariate_id, '@concept_set' as covariate_name,
-  @analysis_id as analysis_id, -1 as concept_id;"
-  sql <- SqlRender::render(
-    sql = sql,
-    covariate_id = covariateSettings$covariateId,
-    analysis_id = analysisId,
-    concept_set = paste(
+  # Construct covariate reference directly without a second database round-trip:
+  covariateRef <- data.frame(
+    covariateId = covariateSettings$covariateId,
+    covariateName = paste(
       "Cohort_covariate during day",
       covariateSettings$startDay,
       "through",
@@ -171,20 +167,10 @@ getCohortCovariateData <- function(
       covariateSettings$covariateName,
       ifelse(covariateSettings$ageInteraction, " X Age", ""),
       ifelse(covariateSettings$lnAgeInteraction, " X ln(Age)", "")
-    )
-  )
-
-  sql <- SqlRender::translate(
-    sql = sql,
-    targetDialect = attr(connection, "dbms"),
-    tempEmulationSchema = tempEmulationSchema
-  )
-
-  # Retrieve the covariateRef:
-  covariateRef <- DatabaseConnector::querySql(
-    connection, 
-    sql, 
-    snakeCaseToCamelCase = TRUE
+    ),
+    analysisId = analysisId,
+    conceptId = -1,
+    stringsAsFactors = FALSE
   )
 
   analysisRef <- data.frame(
