@@ -37,7 +37,14 @@
 #'                                     date for a person to be included in the at risk cohort. Note that
 #'                                     this is typically done in the \code{createStudyPopulation} function,
 #'                                     but can already be done here for efficiency reasons.
-#' @param sampleSize                       If not NULL, the number of people to sample from the target cohort
+#' @param sampleSize                       If not NULL, the number of people to sample from the target cohort.
+#'                                     People are chosen by a fixed hash of their person ID, so the same
+#'                                     settings give the same people and a smaller sample is part of a
+#'                                     larger one. All entries of a sampled person are kept, so with
+#'                                     \code{firstExposureOnly = FALSE} there can be more rows than
+#'                                     \code{sampleSize}. The sample is taken before
+#'                                     \code{createStudyPopulation} is applied, so the final population
+#'                                     can be smaller.
 #'
 #' @return
 #' A setting object of class \code{restrictPlpDataSettings} containing a list of
@@ -349,6 +356,7 @@ getPlpData <- function(
     renderArgs$washout_period <- restrictPlpDataSettings$washoutPeriod
     renderArgs$use_sample <- !is.null(restrictPlpDataSettings$sampleSize)
     renderArgs$sample_number <- restrictPlpDataSettings$sampleSize
+    renderArgs$person_hash <- personHashSql("p.person_id", dbms)
   }
 
   renderedSql <- do.call(SqlRender::render, renderArgs)
@@ -408,6 +416,7 @@ getPlpData <- function(
     rowIdField = "row_id",
     covariateSettings = covariateSettings
   )
+  mergeDuplicateAnalysisRef(covariateData)
   if (max(databaseDetails$outcomeIds) != -999) {
     ParallelLogger::logTrace("Fetching outcomes from server")
     start <- Sys.time()
@@ -511,6 +520,74 @@ getPlpData <- function(
   return(result)
 }
 
+# Each covariate builder adds its own analysisRef rows, so cohort covariate settings
+# sharing an analysisId leave duplicate rows, and joins on analysisId (such as
+# FeatureExtraction::aggregateCovariates) then count their covariates once per row.
+# Keeps one row per analysisId; window columns that differ become NA (the window is
+# in each covariateName). Rows that disagree on the covariate type are an error.
+mergeDuplicateAnalysisRef <- function(covariateData) {
+  analysisRef <- covariateData$analysisRef %>% dplyr::collect() %>% as.data.frame()
+  if (nrow(analysisRef) == 0 || !anyDuplicated(analysisRef$analysisId)) {
+    return(invisible(covariateData))
+  }
+  merged <- lapply(split(analysisRef, analysisRef$analysisId), function(rows) {
+    for (column in intersect(c("isBinary", "missingMeansZero"), colnames(rows))) {
+      if (length(unique(rows[[column]])) > 1) {
+        errorMessage <- paste0(
+          "analysisId ", rows$analysisId[1], " is used by covariates with different ",
+          column, " values. Give them different analysisIds."
+        )
+        ParallelLogger::logError(errorMessage)
+        stop(errorMessage)
+      }
+    }
+    row <- rows[1, , drop = FALSE]
+    for (column in setdiff(colnames(rows), "analysisId")) {
+      if (length(unique(rows[[column]])) > 1) {
+        row[[column]] <- rows[[column]][NA_integer_]
+      }
+    }
+    row
+  })
+  covariateData$analysisRef <- do.call(rbind, unname(merged))
+  invisible(covariateData)
+}
+
+# SQL for the hash that orders people when sampling the target cohort, with
+# m = 2^31 - 1 and only integer arithmetic, so that it works on all dialects:
+#   y = ((|id| mod m) * a + seed) mod m
+#   z = (y * y + c) mod m
+#   h = (z * z + d) mod m
+# The squares make it non-linear. A linear hash selects IDs at fixed intervals,
+# which could line up with patterns in the IDs. Products stay below 2^63.
+personHashSql <- function(personId, dbms) {
+  modulus <- "2147483647"
+  multiplier <- "1327217885"
+  seed <- "20261031"
+  firstShift <- "914237"
+  secondShift <- "2718281"
+  modSql <- function(x) {
+    # SqlRender does not translate % on these dialects, and Oracle doesn't have it
+    if (dbms %in% c("oracle", "iris")) {
+      return(sprintf("MOD(%s, %s)", x, modulus))
+    }
+    sprintf("CAST(%s AS BIGINT) %% %s", x, modulus)
+  }
+  squareSql <- function(x, shift) {
+    modSql(sprintf("(%s) * (%s) + %s", x, x, shift))
+  }
+  linear <- modSql(sprintf(
+    "(%s) * %s + %s",
+    # the remainder before the absolute value: ABS() of the smallest INT or BIGINT
+    # overflows, and both orders give the same value as the remainder has the
+    # sign of the ID on every platform
+    sprintf("ABS(%s)", modSql(personId)),
+    multiplier,
+    seed
+  ))
+  squareSql(squareSql(linear, firstShift), secondShift)
+}
+
 #' Print a plpData object
 #' @method print plpData
 #' @param x The plpData object to print
@@ -547,7 +624,8 @@ summary.plpData <- function(object, ...) {
   )
   for (i in seq_len(nrow(outcomeCounts))) {
     outcomeCounts$eventCount[i] <- sum(object$outcomes$outcomeId == attr(object$outcomes, "metaData")$outcomeIds[i])
-    outcomeCounts$personCount[i] <- length(unique(object$outcomes$rowId[object$outcomes$outcomeId == attr(object$outcomes, "metaData")$outcomeIds[i]]))
+    outcomeRowIds <- object$outcomes$rowId[object$outcomes$outcomeId == attr(object$outcomes, "metaData")$outcomeIds[i]]
+    outcomeCounts$personCount[i] <- length(unique(object$cohorts$subjectId[object$cohorts$rowId %in% outcomeRowIds]))
   }
 
   covDetails <- FeatureExtraction::summary(object$covariateData)

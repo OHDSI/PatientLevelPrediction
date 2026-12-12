@@ -45,6 +45,10 @@ insertModelDesignInDatabase <- function(
     if (is.null(hyperparameterSettings)) {
       hyperparameterSettings <- createHyperparameterSettings()
     }
+    preprocessSettings <- object$model$modelDesign$preprocessSettings
+    if (isFALSE(object$model$modelDesign$executeSettings$runPreprocessData)) {
+      preprocessSettings <- NULL
+    }
     object <- PatientLevelPrediction::createModelDesign(
       targetId = object$model$modelDesign$targetId,
       outcomeId = object$model$modelDesign$outcomeId,
@@ -53,7 +57,7 @@ insertModelDesignInDatabase <- function(
       covariateSettings = object$model$modelDesign$covariateSettings,
       featureEngineeringSettings = object$model$modelDesign$featureEngineeringSettings,
       sampleSettings = object$model$modelDesign$sampleSettings,
-      preprocessSettings = object$model$modelDesign$preprocessSettings,
+      preprocessSettings = preprocessSettings,
       modelSettings = object$model$modelDesign$modelSettings,
       hyperparameterSettings = hyperparameterSettings,
       runCovariateSummary = TRUE
@@ -186,11 +190,16 @@ insertModelDesignSettings <- function(
   ParallelLogger::logInfo(paste0("sampleSetId: ", sampleSetId))
 
   # NEW: add tidy_covariate_settings
+  tidySettings <- object$preprocessSettings
+  if (!is.null(tidySettings) && isFALSE(object$executeSettings$runPreprocessData)) {
+    # the stored defaults were not applied, so this must not share a row with a design that used them
+    tidySettings$runPreprocessData <- FALSE
+  }
   tidySetId <- addTidySetting(
     conn = conn,
     resultSchema = databaseSchemaSettings$resultSchema,
     targetDialect = databaseSchemaSettings$targetDialect,
-    json = object$preprocessSettings,
+    json = tidySettings,
     tablePrefix = databaseSchemaSettings$tablePrefix,
     tempEmulationSchema = databaseSchemaSettings$tempEmulationSchema
   )
@@ -217,6 +226,7 @@ insertModelDesignSettings <- function(
     resultSchema = databaseSchemaSettings$resultSchema,
     targetDialect = databaseSchemaSettings$targetDialect,
     json = hyperparameterSettings,
+    modelSettings = object$modelSettings,
     tablePrefix = databaseSchemaSettings$tablePrefix,
     tempEmulationSchema = databaseSchemaSettings$tempEmulationSchema
   )
@@ -1095,9 +1105,10 @@ addHyperparameterSetting <- function(
     targetDialect,
     tablePrefix = "",
     json,
+    modelSettings = NULL,
     tempEmulationSchema = getOption("sqlRenderTempEmulationSchema")) {
   if (!inherits(x = json, what = "character")) {
-    json <- sanitizeHyperparameterSettingsForDatabase(json)
+    json <- sanitizeHyperparameterSettingsForDatabase(json, modelSettings = modelSettings)
     json <- orderJson(json) # to ensure attributes are alphabetic order
     json <- ParallelLogger::convertSettingsToJson(json)
     json <- as.character(json) # now convert to character

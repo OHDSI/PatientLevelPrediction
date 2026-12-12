@@ -11,7 +11,9 @@ savePlpShareable(result, saveDirectory, minCellCount = 10)
 
 \item{saveDirectory}{The directory the save the results as csv files}
 
-\item{minCellCount}{Minimum cell count for the covariateSummary and certain evaluation results}
+\item{minCellCount}{Counts below this value, and the values that give them back,
+are left empty in the covariate summary and evaluation results.
+The rules are those of \code{extractDatabaseToCsv()}.}
 }
 \value{
 \if{html}{\out{<div class="sourceCode">}}\preformatted{                       The directory path where the results were saved
@@ -26,16 +28,27 @@ Saves the main results json/csv files (these files can be read by the shiny app)
 \examples{
 \donttest{ \dontshow{ # takes too long }
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 saveLoc <- file.path(tempdir(), "savePlpShareable")
-results <- runPlp(plpData, saveDirectory = saveLoc)
-newSaveLoc <- file.path(tempdir(), "savePlpShareable", "saved")
+results <- runPlp(
+  plpData,
+  outcomeId = 3,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  executeSettings = createExecuteSettings(
+    runSplitData = TRUE,
+    runPreprocessData = FALSE,
+    runModelDevelopment = TRUE,
+    runCovariateSummary = TRUE
+  ),
+  saveDirectory = saveLoc
+)
+newSaveLoc <- file.path(saveLoc, "saved")
 path <- savePlpShareable(results, newSaveLoc)
 # show the saved result
 dir(newSaveLoc, full.names = TRUE, recursive = TRUE)
 
 # clean up
 unlink(saveLoc, recursive = TRUE)
-unlink(newSaveLoc, recursive = TRUE)
 }
 }

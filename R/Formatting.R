@@ -23,19 +23,21 @@
 #'
 #' @details
 #' This function converts the covariates `Andromeda` table in COO format into a sparse matrix from
-#' the package Matrix
+#' the package Matrix. The matrix is built in one query on the covariates, without copying them.
 #' @param plpData                       An object of type \code{plpData} with covariate in coo format - the patient level prediction
 #'                                      data extracted from the CDM.
 #' @param cohort                        If specified the plpData is restricted to the rowIds in the cohort (otherwise plpData$labels is used)
-#' @param map                           A covariate map (telling us the column number for covariates)
+#' @param map                           A covariate map (telling us the column number for covariates), with
+#'                                      columns covariateId and columnId, for example from a fitted model.
+#'                                      Covariates that are not in the map are left out.
 #'
 #' @return
-#' Returns a list, containing the data as a sparse matrix, the plpData covariateRef
-#' and a data.frame named map that tells us what covariate corresponds to each column
-#' This object is a list with the following components: \describe{
-#' \item{data}{A sparse matrix with the rows corresponding to each person in the plpData and the columns corresponding to the covariates.}
-#' \item{covariateRef}{The plpData covariateRef.}
-#' \item{map}{A data.frame containing the data column ids and the corresponding covariateId from covariateRef.}
+#' A list with the following components: \describe{
+#' \item{dataMatrix}{A sparse matrix with a row for each person in the cohort, in the order of the
+#' cohort, and a column for each covariate in the map.}
+#' \item{labels}{The cohort, with rowId replaced by the matrix row and the original rowId in originalRowId.}
+#' \item{covariateRef}{The covariateRef of the mapped covariates, with their columnId.}
+#' \item{covariateMap}{A data.frame with the covariateId and columnId of each column.}
 #' }
 #' @examples
 #' \donttest{ \dontshow{ # takes too long }
@@ -56,67 +58,88 @@ toSparseM <- function(plpData, cohort = NULL, map = NULL) {
   start <- Sys.time()
   ParallelLogger::logInfo(paste0("starting toSparseM"))
 
-  ParallelLogger::logDebug(
-    paste0(
-      "Max covariateId in original covariates: ",
-      plpData$covariateData$covariates %>%
-        dplyr::summarise(max = max(.data$covariateId, na.rm = TRUE)) %>%
-        dplyr::pull()
-    )
-  )
-
-  # assign covariateId to colummId specified in map (if null create columnIds)
-  # assign rowId to xId
-  # return the new covariateData (rowId changes in covariates plus covariates/covariateRef with modified columnIds)
-  # return labels with modified rowId if plpData$labels exists
-
-  if (!is.null(plpData$labels)) {
-    newcovariateData <- MapIds(
-      plpData$covariateData,
-      cohort = plpData$labels,
-      mapping = map
-    )
-  } else {
-    newcovariateData <- MapIds(
-      plpData$covariateData,
-      cohort = cohort,
-      mapping = map
-    )
+  if (is.null(cohort)) {
+    cohort <- plpData$labels
   }
+  if (is.null(cohort)) {
+    stop("toSparseM() needs a cohort, or labels in plpData, to define the rows of the matrix")
+  }
+  if (!is.data.frame(cohort)) {
+    cohort <- dplyr::collect(cohort)
+  }
+  covariateData <- plpData$covariateData
 
+  # matrix row of each patient, in the order of the cohort
+  rowMap <- data.frame(rowId = cohort$rowId, xId = seq_len(nrow(cohort)))
 
-  ParallelLogger::logDebug(paste0("# covariates in mapped covariateRef: ", nrow(newcovariateData$covariateRef)))
+  mapped <- withTempAndromedaTable(
+    covariateData,
+    "rowmap",
+    rowMap,
+    function(rowMapTbl) {
+      # matrix column of each covariate: from the map, or every covariate of the
+      # cohort in covariateId order
+      if (is.null(map)) {
+        map <- data.frame(
+          covariateId = covariateData$covariates %>%
+            dplyr::inner_join(rowMapTbl, by = "rowId") %>%
+            dplyr::distinct(.data$covariateId) %>%
+            dplyr::arrange(.data$covariateId) %>%
+            dplyr::pull()
+        )
+        map$columnId <- seq_len(nrow(map))
+      }
+      map <- as.data.frame(map)
+      rownames(map) <- NULL
+      ParallelLogger::logDebug(paste0("Number of columns: ", nrow(map)))
 
-  maxY <- newcovariateData$mapping %>%
-    dplyr::summarise(max = max(.data$columnId, na.rm = TRUE)) %>%
-    dplyr::pull()
-  ParallelLogger::logDebug(paste0("Max newCovariateId in mapping: ", maxY))
-  maxX <- newcovariateData$cohort %>%
-    dplyr::summarise(max = max(.data$rowId, na.rm = TRUE)) %>%
-    dplyr::pull()
-  ParallelLogger::logDebug(paste0("Max rowId in new : ", maxX))
+      checkRam(covariateData) # estimates size of RAM required and prints it
 
-
-  ParallelLogger::logInfo(paste0("toSparseM non temporal used"))
-
-  checkRam(newcovariateData) # estimates size of RAM required and prints it
+      withTempAndromedaTable(
+        covariateData,
+        "map",
+        map,
+        function(mapTbl) {
+          # one query for the row, column and value of every entry, so the three
+          # always belong together
+          entries <- covariateData$covariates %>%
+            dplyr::inner_join(mapTbl, by = "covariateId") %>%
+            dplyr::inner_join(rowMapTbl, by = "rowId") %>%
+            dplyr::select("xId", "columnId", "covariateValue") %>%
+            dplyr::collect()
+          covariateRef <- mapTbl %>%
+            dplyr::inner_join(covariateData$covariateRef, by = "covariateId") %>%
+            dplyr::collect()
+          list(entries = entries, covariateRef = covariateRef, map = map)
+        }
+      )
+    }
+  )
+  entries <- mapped$entries
+  covariateRef <- mapped$covariateRef
+  map <- mapped$map
 
   data <- Matrix::sparseMatrix(
-    i = newcovariateData$covariates %>% dplyr::select("rowId") %>% dplyr::pull(),
-    j = newcovariateData$covariates %>% dplyr::select("columnId") %>% dplyr::pull(),
-    x = newcovariateData$covariates %>% dplyr::select("covariateValue") %>% dplyr::pull(),
-    dims = c(maxX, maxY)
+    i = entries$xId,
+    j = entries$columnId,
+    x = entries$covariateValue,
+    dims = c(nrow(rowMap), max(c(0, map$columnId)))
   )
-
   ParallelLogger::logDebug(paste0("Sparse matrix with dimensionality: ", paste(dim(data), collapse = ",")))
 
-  ParallelLogger::logInfo(paste0("finishing toSparseM"))
+  labels <- cohort %>%
+    dplyr::inner_join(rowMap, by = "rowId") %>%
+    dplyr::rename(originalRowId = "rowId", rowId = "xId") %>%
+    dplyr::arrange(.data$rowId)
 
+  ParallelLogger::logInfo(paste0("finishing toSparseM"))
   result <- list(
     dataMatrix = data,
-    labels = newcovariateData$cohort %>% dplyr::collect(),
-    covariateRef = as.data.frame(newcovariateData$covariateRef),
-    covariateMap = as.data.frame(newcovariateData$mapping)
+    # a plain table: the attributes of a population (such as its metaData)
+    # are not part of the labels
+    labels = dplyr::as_tibble(unclass(labels)[names(labels)]),
+    covariateRef = as.data.frame(covariateRef),
+    covariateMap = map
   )
   delta <- Sys.time() - start
   ParallelLogger::logInfo(paste0("toSparseM took ", delta, " ", attr(delta, "units")))
@@ -157,47 +180,60 @@ MapIds <- function(
     )
     rowMap$xId <- 1:nrow(rowMap)
   } else {
+    # in rowId order: the order of distinct() is not defined
     rowMap <- data.frame(
       rowId = covariateData$covariates %>%
         dplyr::distinct(.data$rowId) %>%
+        dplyr::arrange(.data$rowId) %>%
         dplyr::pull()
     )
     rowMap$xId <- 1:nrow(rowMap)
   }
 
-  covariateData$rowMap <- rowMap
-  on.exit(covariateData$rowMap <- NULL)
+  newCovariateData <- withTempAndromedaTable(
+    covariateData,
+    "rowmap",
+    rowMap,
+    function(rowMapTbl) {
+      # change the rowIds in covariateData$covariates
+      if (is.null(mapping)) {
+        mapping <- data.frame(
+          covariateId = covariateData$covariates %>%
+            dplyr::inner_join(rowMapTbl, by = "rowId") %>% # first restrict the covariates to the rowMap$rowId
+            dplyr::distinct(.data$covariateId) %>%
+            dplyr::arrange(.data$covariateId) %>%
+            dplyr::pull()
+        )
+        mapping$columnId <- 1:nrow(mapping)
+      }
 
-  # change the rowIds in covariateData$covariates
-  if (is.null(mapping)) {
-    mapping <- data.frame(
-      covariateId = covariateData$covariates %>%
-        dplyr::inner_join(covariateData$rowMap, by = "rowId") %>% # first restrict the covariates to the rowMap$rowId
-        dplyr::distinct(.data$covariateId) %>%
-        dplyr::arrange(.data$covariateId) %>%
-        dplyr::pull()
-    )
-    mapping$columnId <- 1:nrow(mapping)
-  }
-  covariateData$mapping <- mapping
-  on.exit(covariateData$mapping <- NULL, add = TRUE)
+      withTempAndromedaTable(
+        covariateData,
+        "map",
+        mapping,
+        function(mapTbl) {
+          out <- Andromeda::andromeda(
+            rowMap = rowMap,
+            mapping = mapping
+          )
+          # change the covariateIds and rowIds in covariates, in one copy
+          out$covariates <- covariateData$covariates %>%
+            dplyr::inner_join(mapTbl, by = "covariateId") %>%
+            dplyr::inner_join(rowMapTbl, by = "rowId") %>%
+            dplyr::select(-"rowId") %>%
+            dplyr::rename(rowId = "xId")
 
-  newCovariateData <- Andromeda::andromeda()
-  # change the covariateIds in covariates
-  newCovariateData$covariates <- covariateData$covariates %>%
-    dplyr::inner_join(covariateData$mapping, by = "covariateId")
-
-
-  # change the covariateIds in covariateRef
-  newCovariateData$covariateRef <- covariateData$mapping %>%
-    dplyr::inner_join(covariateData$covariateRef, by = "covariateId")
-
-  # change the rowId in covariates
-  newCovariateData$rowMap <- rowMap
-  newCovariateData$covariates <- newCovariateData$covariates %>%
-    dplyr::inner_join(newCovariateData$rowMap, by = "rowId") %>%
-    dplyr::select(-"rowId") %>%
-    dplyr::rename(rowId = "xId")
+          # change the covariateIds in covariateRef (small table)
+          out$covariateRef <- as.data.frame(
+            mapTbl %>%
+              dplyr::inner_join(covariateData$covariateRef, by = "covariateId") %>%
+              dplyr::collect()
+          )
+          out
+        }
+      )
+    }
+  )
 
   if (!is.null(cohort)) {
     # change the rowId in labels
@@ -210,10 +246,11 @@ MapIds <- function(
       dplyr::arrange(.data$rowId) # make sure it is ordered lowest to highest
   }
 
-  newCovariateData$mapping <- mapping
-  newCovariateData$analysisRef <- covariateData$analysisRef
+  if (!is.null(covariateData$analysisRef)) {
+    newCovariateData$analysisRef <- as.data.frame(dplyr::collect(covariateData$analysisRef))
+  }
   if (!is.null(covariateData$timeRef)) {
-    newCovariateData$timeRef <- covariateData$timeRef
+    newCovariateData$timeRef <- as.data.frame(dplyr::collect(covariateData$timeRef))
   } 
   ParallelLogger::logInfo(paste0("finished MapCovariates"))
 

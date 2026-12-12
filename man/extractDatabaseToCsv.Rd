@@ -23,9 +23,22 @@ extractDatabaseToCsv(
 
 \item{csvFolder}{Location to save the csv files}
 
-\item{minCellCount}{The min value to show in cells that are sensitive (values less than this value will be replaced with -1)}
+\item{minCellCount}{The min value to show in cells that are sensitive. Counts below this
+value are replaced with -1, together with the values that give them
+back, such as covariate means, observed incidences, the rates of a
+threshold summary row and the predicted risks of a small group.}
 
-\item{sensitiveColumns}{A named list (name of table columns belong to) with a list of columns to apply the minCellCount to.}
+\item{sensitiveColumns}{A named list, one element per result table (lower case, such as
+\code{"demographic_summary"}), each a list of column groups. A group is
+a character vector of count columns censored together, or a list with
+\code{counts} (the count columns), \code{alsoCensor} (columns censored
+with them) and, for long tables, \code{rows} (such as
+\code{list(metric = "outcomeCount")}, the rows that hold counts).
+The default covers the counts in the prediction distribution,
+covariate, calibration, demographic and threshold summaries, the
+attrition, the population size and outcome count of the evaluation
+statistics and the counts of the diagnostics. The attrition saved with
+each model in the \code{models} folder is censored too.}
 
 \item{fileAppend}{If set to a string this will be appended to the start of the csv file names}
 }
@@ -39,18 +52,32 @@ Exports all the results from a database into csv files
 Extracts the results from a database into a set of csv files
 }
 \examples{
+\dontshow{if (rlang::is_installed("RSQLite")) withAutoprint(\{ # examplesIf}
 \donttest{ \dontshow{ # takes too long }
 # develop a simple model on simulated data
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 500, seed = 42)
+plpData <- simulatePlpData(simulationProfile, n = 150, seed = 42)
 saveLoc <- file.path(tempdir(), "extractDatabaseToCsv")
-results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+results <- runPlp(
+  plpData,
+  outcomeId = 3,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  executeSettings = createExecuteSettings(
+    runSplitData = TRUE,
+    runPreprocessData = FALSE,
+    runModelDevelopment = TRUE,
+    runCovariateSummary = FALSE
+  ),
+  saveDirectory = saveLoc
+)
 # now upload the results to a sqlite database
 databasePath <- insertResultsToSqlite(saveLoc)
 # now extract the results to csv
-connectionDetails <- 
-  DatabaseConnector::createConnectionDetails(dbms = "sqlite", 
-                                             server = databasePath)
+connectionDetails <- DatabaseConnector::createConnectionDetails(
+  dbms = "sqlite",
+  server = databasePath
+)
 extractDatabaseToCsv(
   connectionDetails = connectionDetails,
   csvFolder = file.path(saveLoc, "csv")
@@ -60,4 +87,5 @@ list.files(file.path(saveLoc, "csv"))
 # clean up
 unlink(saveLoc, recursive = TRUE)
 }
+\dontshow{\}) # examplesIf}
 }

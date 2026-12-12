@@ -1,3 +1,146 @@
+PatientLevelPrediction 6.8.0
+============================
+
+## Breaking changes
+- `createPlpResultTables()` now defaults to `deleteTables = FALSE`, and
+  `deleteTables = TRUE` removes existing results from a complete schema.
+  `insertResultsToSqlite()` (new `deleteTables` argument, default `TRUE`) and
+  `viewPlp()` replace the database contents instead of keeping analyses from
+  earlier runs.
+- `createDefaultSplitSetting()` defaults `trainFraction` to `1 - testFraction`
+  and stops when the fractions sum to more than 1 (calls setting `testFraction`
+  other than 0.25 without `trainFraction` get different splits).
+- scikit-learn AdaBoost models are fitted with SAMME and keep the saved
+  algorithm when loaded. SAMME.R models stop with an error on recent
+  scikit-learn instead of giving different risks.
+
+## New features
+- Hyperparameter search now supports warm-starting (stateful tuning across
+  candidates within each fold) via optional custom-model hooks: `prepareFold`
+  (prepares each fold's training data once, e.g., as a Cyclops data object), a
+  `train` function accepting `context`, `updateState`, `fitInfo`, and
+  `parallelFolds`. State never leaves its fold, and the final fit on all
+  training rows starts without it; models without these hooks fit as before
+  (#712).
+- `createHyperparameterSettings()` gains `foldWorkers` (default `1`, fit folds
+  in parallel worker processes where supported), `selector` (default `NULL`,
+  e.g., a one-standard-error rule), `generatorArgs` (default `list()`, allowing
+  generators to be passed by name so they survive JSON serialization), and
+  `validation = "trainValidation"` (fits each candidate once on all folds
+  except the last, storing `"TrainValidation"` predictions; ignored by Cyclops
+  models). Default behavior is unchanged; the results database now records the
+  tuning metric (#707, #712).
+- Interrupted hyperparameter searches can resume when `resumeSearch = TRUE` is
+  set in model settings (or globally with `options(plp.resumeSearch = TRUE)`).
+  Custom models whose data or settings contain objects PLP cannot hash directly
+  (e.g., Python objects or database connections) can provide a `fingerprint`
+  hook; see "Resuming an interrupted search" in the custom models vignette
+  (#714).
+- Exported `logLikelihoodMetric`, `aucMetric`, `auprcMetric`, `stopCandidate()`
+  (to skip unfittable hyperparameter candidates such as out-of-memory failures
+  without aborting the search), and `recordFeatureEngineeringStep()` (for
+  custom feature engineering steps; older steps still work) (#700, #706, #712).
+- `createLearningCurve()` now accepts `hyperparameterSettings` (#706).
+- `createIterativeImputer()` records a seed for predictive mean matching
+  (`methodSettings$pmm$seed`, drawn when omitted), making imputations
+  reproducible from settings (#702).
+- Custom model hooks: `prepareData` receives `settings` when it declares a
+  `settings` argument, save handlers can set `fileName` (default
+  `"model.json"`), and the custom models vignette has been updated for the
+  current interface (#706).
+
+## Performance and internal improvements
+- Faster runs with lower disk usage: fewer copies of covariate data across
+  covariate summaries, tidying, feature engineering, imputation, normalization,
+  sampling, and sparse matrix building, and temporary copies are closed
+  promptly instead of waiting for garbage collection (#702).
+- `priorCoefs` transfer learning passes the source model to Cyclops as a single
+  offset covariate instead of copied fixed-coefficient columns, avoiding data
+  duplication and multi-thread slowdowns on Cyclops 3.7.1 (#708).
+- Model, feature engineering, sampling, and splitting hooks are resolved
+  uniformly (function, function name, or `"pkg::fn"` from a loaded namespace)
+  and validated up front before fitting so missing or misspelled hooks fail
+  immediately (#706).
+- The scikit-learn iterative imputer saves its fitted steps and applies them in
+  R at prediction time without requiring Python.
+- Errors in variable importance are logged as warnings instead of info
+  messages, and newly saved GLM and Cyclops models retain full numeric
+  precision.
+
+## Bug fixes
+- **Privacy & results database:**
+  - Fixed `extractDatabaseToCsv()` not applying `minCellCount` due to an
+    upper-case table name lookup, and expanded censoring rules in both
+    `extractDatabaseToCsv()` and `savePlpShareable()` (covering threshold
+    summary, attrition, evaluation counts, survival diagnostics/calibration,
+    and derived values that could reveal small counts); missing counts are left
+    uncensored (#709).
+  - Survival calibration summaries are now uploaded to the results database
+    (#691, #720, @algoria-contributions). `Migration_4` adds
+    `observed_incidence_lb` and `observed_incidence_ub` to
+    `calibration_summary`, and `person_count_with_outcome` is `NULL` for
+    survival rows.
+  - Fixed `viewPlp()` with a single external validation result, storing full
+    cohort definitions across database platforms, distinguishing model designs
+    by custom generator/metric/preprocessing, and updating or clearing
+    summaries on re-upload.
+- **Evaluation & survival:**
+  - Fixed scaled Brier score (now scaled by observed prevalence; changes values
+    when mean risk differs from prevalence), average precision with tied
+    scores, F1 at zero-case thresholds, calibration E-statistics at 0/1
+    predictions, `calibrationLine()` Hosmer-Lemeshow degrees of freedom, pooled
+    sparse `covariateSummary()` (and strata without labels), unknown gender
+    reporting, and distinct-person counts in `summary.plpData()`.
+  - Fixed survival evaluation and calibration at the end of the risk window
+    (including delayed windows and day-0 starts), `setCoxModel()` absolute
+    risks missing the Cyclops baseline offset (changes calibration/Brier, not
+    AUC), survival net benefit and threshold summaries on non-probability
+    predictions, `weakRecalibration`, `outcomeSurvivalPlot()`, and survival
+    calibration plots (`plotSmoothCalibration()` now stops for survival models,
+    #270).
+- **Data extraction, splitting, sampling & simulation:**
+  - Fixed `createRestrictPlpDataSettings(sampleSize = )`, which gave a biased
+    sample and failed on Oracle; it now samples people by a hash of `person_id`
+    and keeps all cohort entries of sampled people (results using `sampleSize`
+    will change, #689).
+  - Fixed `overSample` generating duplicate rowIds or hanging on single-class
+    folds (models trained with `type = "overSample"` will change), edge cases
+    in under-/oversampling, recurrent outcomes with `binary = FALSE`, same-day
+    episodes with `restrictTarToCohortEnd = TRUE`, and reloading `plpData` with
+    a custom population.
+  - Fixed `getCohortCovariateData()` target `cohortIds` filtering, count and
+    age-interaction cohort covariates (`analysisRef` and scaling), and
+    `simulatePlpData()` `analysisRef` metadata and seed reproducibility.
+- **Models, tuning & external validation:**
+  - Fixed `priorCoefs` coefficient matching and CV refits (#684), failed
+    transfer-model fallback predictions, `NA` fold tuning metrics (now omitted
+    from the mean instead of stopping the search), tie-breaking CV predictions,
+    random search `randomSeed` handling, LightGBM covariate importance mapping,
+    Cyclops ignored-hyperparameter warnings, `runPlp()` continuing when
+    test-set prediction fails, `validateMultiplePlp()` with no analyses, and
+    stopping on unknown `saveType`.
+  - Fixed `pfi()` for non-Cyclops models and within-population permutation,
+    direct `predictPlp()` population alignment on sparse models, external
+    validation extracting covariates per model design, recalibration
+    (`recalibrationInTheLarge`, `recalibratePlpRefit()`, and preserving
+    validation results if recalibration fails), and leakage diagnostics window
+    reading.
+  - Fixed `setDecisionTree()` with non-integer seeds, `createSklearnModel()`
+    without `covariateMap` (#531), `setPythonEnvironment()` with virtualenvs,
+    loading legacy scikit-learn tree models (class counts vs probabilities),
+    and saving/loading scikit-learn tree models on scikit-learn 1.10+ (#723).
+- **Feature engineering & imputation:**
+  - Fixed feature engineering replay mutating caller data, saving/loading
+    models with `normalize = FALSE` or normalizers/rare feature removers/empty
+    tables, `missingMeansZero = "Y"` normalization, spline ID prefix
+    collisions, rare-feature prevalence denominator, and
+    `removeRedundancy = TRUE` temporal replay.
+  - Fixed `createStratifiedImputationSettings()`, `createSimpleImputer()` for
+    patients without numeric covariates, `createIterativeImputer()` missingness
+    denominators, missingness indicator ID collisions, unseen PMM predictors,
+    and PMM imputation with constant or fold-constant sparse predictors on
+    `glmnet` 5.x (#724).
+
 PatientLevelPrediction 6.7.1
 ============================
 

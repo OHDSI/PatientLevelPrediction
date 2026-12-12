@@ -85,7 +85,7 @@ test_that("createHyperparameterSettings accepts generator objects without finali
 test_that("createHyperparameterSettings rejects invalid generator objects", {
   expect_error(
     createHyperparameterSettings(generator = list(getNext = function(history) NULL)),
-    "`generator` must be a function or an object with initialize and getNext methods",
+    "`generator` must be a function, the name of a function that returns a generator, or an object with initialize and getNext methods",
     fixed = TRUE
   )
   expect_error(
@@ -94,12 +94,12 @@ test_that("createHyperparameterSettings rejects invalid generator objects", {
       getNext = function(history) NULL,
       finalize = "not a function"
     )),
-    "`generator` must be a function or an object with initialize and getNext methods",
+    "`generator` must be a function, the name of a function that returns a generator, or an object with initialize and getNext methods",
     fixed = TRUE
   )
   expect_error(
     createHyperparameterSettings(generator = 1),
-    "`generator` must be a function or an object with initialize and getNext methods",
+    "`generator` must be a function, the name of a function that returns a generator, or an object with initialize and getNext methods",
     fixed = TRUE
   )
 })
@@ -135,7 +135,7 @@ test_that("prepareHyperparameterGrid respects random sampling size", {
     randomSeed = NULL
   )
 
-  set.seed(100)
+  withr::local_seed(100)
   iterator <- prepareHyperparameterGrid(paramDefinition, settings)
 
   combos <- list()
@@ -282,4 +282,311 @@ test_that("listCartesian works", {
   expect_equal(length(paramLists), 2 * 2 * 1)
   expect_equal(names(paramLists[[1]]), c("a", "b", "c"))
   expect_equal(length(paramLists[[1]]), 3)
+})
+
+drainIterator <- function(iterator) {
+  candidates <- list()
+  repeat {
+    candidate <- iterator$getNext(list())
+    if (is.null(candidate)) {
+      break
+    }
+    candidates[[length(candidates) + 1]] <- candidate
+  }
+  iterator$finalize(list())
+  candidates
+}
+
+test_that("expanded legacy grids honour random and custom searches", {
+  legacyGrid <- list(list(alpha = 1), list(alpha = 2), list(alpha = 3))
+  jsonGrid <- stats::setNames(legacyGrid, c("1", "2", "3"))
+
+  for (grid in list(legacyGrid, jsonGrid)) {
+    sampled <- drainIterator(prepareHyperparameterGrid(
+      grid,
+      createHyperparameterSettings(search = "random", sampleSize = 1, randomSeed = 7)
+    ))
+    expect_length(sampled, 1)
+    expect_true(sampled[[1]]$alpha %in% 1:3)
+
+    recorded <- NULL
+    fromFunction <- drainIterator(prepareHyperparameterGrid(
+      grid,
+      createHyperparameterSettings(generator = function(definition, expanded, settings) {
+        recorded <<- expanded
+        expanded[2]
+      })
+    ))
+    expect_equal(fromFunction, list(list(alpha = 2)))
+    expect_equal(recorded, legacyGrid)
+  }
+
+  served <- FALSE
+  initialized <- NULL
+  lifecycle <- list(
+    initialize = function(definition, settings) {
+      initialized <<- definition
+      invisible(NULL)
+    },
+    getNext = function(history) {
+      if (served) {
+        return(NULL)
+      }
+      served <<- TRUE
+      list(alpha = 3)
+    }
+  )
+  fromLifecycle <- drainIterator(prepareHyperparameterGrid(
+    legacyGrid, createHyperparameterSettings(generator = lifecycle)
+  ))
+  expect_equal(fromLifecycle, list(list(alpha = 3)))
+  expect_equal(initialized, legacyGrid)
+})
+
+test_that("expanded legacy grids still run every candidate under grid search", {
+  legacyGrid <- list(list(alpha = 1), list(alpha = 2))
+  jsonGrid <- stats::setNames(legacyGrid, c("1", "2"))
+
+  for (grid in list(legacyGrid, jsonGrid)) {
+    candidates <- drainIterator(prepareHyperparameterGrid(
+      grid, createHyperparameterSettings(search = "grid")
+    ))
+    expect_equal(candidates, legacyGrid)
+  }
+})
+
+sampleAlphas <- function(ambientSeed, randomSeed, definition = list(alpha = as.list(1:12))) {
+  withr::local_seed(ambientSeed)
+  candidates <- drainIterator(prepareHyperparameterGrid(
+    definition,
+    createHyperparameterSettings(search = "random", sampleSize = 3, randomSeed = randomSeed)
+  ))
+  vapply(candidates, function(x) as.numeric(x$alpha), numeric(1))
+}
+
+test_that("random search candidates follow randomSeed, not the ambient RNG", {
+  expect_identical(sampleAlphas(1, 42), sampleAlphas(2, 42))
+  expect_false(identical(sampleAlphas(1, 42), sampleAlphas(1, 99)))
+
+  legacy <- lapply(1:12, function(i) list(alpha = i))
+  expect_identical(sampleAlphas(1, 42, legacy), sampleAlphas(2, 42, legacy))
+})
+
+test_that("random search without randomSeed still follows the ambient RNG", {
+  expect_identical(sampleAlphas(1, NULL), sampleAlphas(1, NULL))
+  expect_false(identical(sampleAlphas(1, NULL), sampleAlphas(2, NULL)))
+})
+
+test_that("seeded random search leaves the ambient RNG untouched", {
+  withr::local_seed(11)
+  expected <- stats::runif(1)
+
+  withr::local_seed(11)
+  sampleSettings <- createHyperparameterSettings(
+    search = "random", sampleSize = 3, randomSeed = 42
+  )
+  prepareHyperparameterGrid(list(alpha = as.list(1:12)), sampleSettings)
+  expect_identical(stats::runif(1), expected)
+
+  withr::with_preserve_seed({
+    rm(".Random.seed", envir = .GlobalEnv)
+    prepareHyperparameterGrid(list(alpha = as.list(1:12)), sampleSettings)
+    expect_false(exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE))
+  })
+})
+
+test_that("auprcMetric treats outcome counts above one as positive", {
+  skip_if_not_installed("PRROC")
+  prediction <- data.frame(
+    value = c(0.9, 0.8, 0.7, 0.4, 0.3, 0.2, 0.1),
+    outcomeCount = c(2, 1, 0, 2, 0, 1, 0)
+  )
+  binaryPrediction <- prediction
+  binaryPrediction$outcomeCount <- as.numeric(prediction$outcomeCount > 0)
+
+  expect_equal(auprcMetric$fun(prediction), auprcMetric$fun(binaryPrediction))
+})
+
+tuningData <- function() {
+  list(
+    data = matrix(1:24, nrow = 12),
+    labels = data.frame(
+      rowId = 1:12,
+      outcomeCount = rep(c(0, 1), 6),
+      index = rep(1:3, each = 4)
+    )
+  )
+}
+
+countingHooks <- function() {
+  calls <- new.env()
+  calls$train <- list()
+  list(
+    calls = calls,
+    settings = list(
+      modelName = "counting",
+      train = function(dataMatrix, labels, hyperParameters, settings) {
+        calls$train[[length(calls$train) + 1]] <- sort(unique(labels$index))
+        list(value = hyperParameters$value)
+      },
+      predict = function(plpModel, data, cohort) {
+        data.frame(
+          rowId = cohort$rowId,
+          outcomeCount = cohort$outcomeCount,
+          index = cohort$index,
+          value = rep(plpModel$value, nrow(cohort))
+        )
+      }
+    )
+  )
+}
+
+meanValueSettings <- function(validation = "cv") {
+  createHyperparameterSettings(
+    tuningMetric = createTuningMetric(fun = function(prediction) mean(prediction$value), name = "meanValue"),
+    validation = validation
+  )
+}
+
+test_that("createHyperparameterSettings checks validation and defaults to cv", {
+  expect_equal(createHyperparameterSettings()$validation, "cv")
+  expect_equal(createHyperparameterSettings(validation = "trainValidation")$validation, "trainValidation")
+  expect_error(createHyperparameterSettings(validation = "holdout"), "must be \"cv\" or \"trainValidation\"")
+  expect_error(createHyperparameterSettings(validation = c("cv", "trainValidation")), "must be")
+})
+
+test_that("trainValidation fits each candidate once and keeps the last fold's predictions", {
+  d <- tuningData()
+  hooks <- countingHooks()
+  res <- tuneHyperparameters(
+    data = d$data, labels = d$labels,
+    param = list(value = list(0.2, 0.4)),
+    settings = hooks$settings,
+    hyperparamSettings = meanValueSettings("trainValidation")
+  )
+  # one fit per candidate on folds 1 and 2, then the final fit on all folds
+  expect_equal(hooks$calls$train, list(c(1, 2), c(1, 2), c(1, 2, 3)))
+  expect_equal(res$finalParam$value, 0.4)
+  cv <- res$prediction[res$prediction$evaluationType == "TrainValidation", ]
+  expect_equal(sort(cv$rowId), 9:12)
+  expect_false("CV" %in% res$prediction$evaluationType)
+  expect_equal(res$paramSearch[[1]]$hyperSummary$fold, c("TrainValidation", "Fold3"))
+})
+
+test_that("cv fits each candidate once per fold, as before", {
+  d <- tuningData()
+  hooks <- countingHooks()
+  res <- tuneHyperparameters(
+    data = d$data, labels = d$labels,
+    param = list(value = list(0.2, 0.4)),
+    settings = hooks$settings,
+    hyperparamSettings = meanValueSettings()
+  )
+  expect_length(hooks$calls$train, 2 * 3 + 1)
+  expect_equal(sort(res$prediction$rowId[res$prediction$evaluationType == "CV"]), 1:12)
+  expect_equal(res$paramSearch[[1]]$hyperSummary$fold, c("CV", "Fold1", "Fold2", "Fold3"))
+
+  # settings saved by earlier versions have no validation and use cv
+  oldSettings <- meanValueSettings()
+  oldSettings$validation <- NULL
+  hooks <- countingHooks()
+  tuneHyperparameters(
+    data = d$data, labels = d$labels, param = list(value = list(0.2)),
+    settings = hooks$settings, hyperparamSettings = oldSettings
+  )
+  expect_length(hooks$calls$train, 3 + 1)
+})
+
+test_that("trainValidation needs at least two folds", {
+  d <- tuningData()
+  d$labels$index <- 1
+  expect_error(
+    tuneHyperparameters(
+      data = d$data, labels = d$labels, param = list(value = list(0.2)),
+      settings = countingHooks()$settings,
+      hyperparamSettings = meanValueSettings("trainValidation")
+    ),
+    "needs at least 2 folds"
+  )
+})
+
+test_that("the database form of hyperparameter settings writes validation only when not the default", {
+  expect_null(sanitizeHyperparameterSettingsForDatabase(createHyperparameterSettings())$validation)
+  expect_equal(
+    sanitizeHyperparameterSettingsForDatabase(
+      createHyperparameterSettings(validation = "trainValidation")
+    )$validation,
+    "trainValidation"
+  )
+})
+
+test_that("the database form writes the newer settings only when they change the results", {
+  plain <- sanitizeHyperparameterSettingsForDatabase(createHyperparameterSettings())
+  expect_identical(
+    sanitizeHyperparameterSettingsForDatabase(createHyperparameterSettings(foldWorkers = 4)),
+    plain
+  )
+  expect_identical(
+    sanitizeHyperparameterSettingsForDatabase(createHyperparameterSettings(tuningMetric = aucMetric)),
+    plain
+  )
+  expect_equal(
+    names(plain),
+    c("search", "tuningMetric", "sampleSize", "randomSeed", "generator")
+  )
+  named <- sanitizeHyperparameterSettingsForDatabase(createHyperparameterSettings(
+    generator = "somePackage::someGenerator", generatorArgs = list(width = 3),
+    selector = "somePackage::someSelector"
+  ))
+  expect_equal(named$generator, list(type = "name", name = "somePackage::someGenerator"))
+  expect_equal(named$generatorArgs, list(width = 3))
+  expect_equal(named$selector, list(type = "name", name = "somePackage::someSelector"))
+  byFunction <- sanitizeHyperparameterSettingsForDatabase(createHyperparameterSettings(
+    selector = function(history, metric) 1L
+  ))
+  expect_equal(byFunction$selector$type, "function")
+  expect_true(nzchar(byFunction$selector$fingerprint))
+})
+
+test_that("the database form names the metric a model is tuned on", {
+  model <- list(settings = list(tuningMetric = "logLikelihoodMetric"))
+  byDefault <- sanitizeHyperparameterSettingsForDatabase(createHyperparameterSettings(), modelSettings = model)
+  expect_equal(byDefault$tuningMetric$name, "logLikelihood")
+  expect_true(byDefault$tuningMetric$maximize)
+  expect_null(byDefault$tuningMetric$funFingerprint)
+  # a metric the settings name wins
+  explicit <- sanitizeHyperparameterSettingsForDatabase(
+    createHyperparameterSettings(tuningMetric = aucMetric), modelSettings = model
+  )
+  expect_equal(explicit$tuningMetric$name, "AUC")
+  # models without a default metric are written as before
+  plain <- sanitizeHyperparameterSettingsForDatabase(createHyperparameterSettings())
+  expect_identical(
+    sanitizeHyperparameterSettingsForDatabase(
+      createHyperparameterSettings(), modelSettings = setLassoLogisticRegression()
+    ),
+    plain
+  )
+  expect_equal(plain$tuningMetric$name, "AUC")
+})
+
+test_that("Cyclops models say which hyperparameter settings they ignore", {
+  # the warning is given before any data is touched
+  expect_warning(
+    try(fitCyclopsModel(trainData = NULL, modelSettings = list(),
+      hyperparameterSettings = createHyperparameterSettings(validation = "trainValidation")
+    ), silent = TRUE),
+    "ignore these hyperparameterSettings: validation"
+  )
+  expect_warning(
+    try(fitCyclopsModel(trainData = NULL, modelSettings = list(),
+      hyperparameterSettings = createHyperparameterSettings(search = "random", sampleSize = 1)
+    ), silent = TRUE),
+    "ignore these hyperparameterSettings: search"
+  )
+  expect_no_warning(
+    try(fitCyclopsModel(trainData = NULL, modelSettings = list(),
+      hyperparameterSettings = createHyperparameterSettings()
+    ), silent = TRUE)
+  )
 })

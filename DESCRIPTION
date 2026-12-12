@@ -1,8 +1,8 @@
 Package: PatientLevelPrediction
 Type: Package
 Title: Develop Clinical Prediction Models Using the Common Data Model
-Version: 6.7.1
-Date: 2026-11-20
+Version: 6.8.0
+Date: 2026-12-11
 Authors@R: c(
     person("Egill", "Fridgeirsson", email = "e.fridgeirsson@erasmusmc.nl", role = c("aut", "cre")),
     person("Jenna", "Reps", email = "jreps@its.jnj.com", role = c("aut")),
@@ -33,6 +33,8 @@ Imports:
     FeatureExtraction (>= 3.7.0),
     Matrix,
     memuse,
+    methods,
+    parallel,
     ParallelLogger (>= 2.0.2),
     pROC,
     PRROC,
@@ -53,7 +55,6 @@ Suggests:
     Metrics,
     mgcv,
     OhdsiShinyAppBuilder (>= 1.0.0),
-    parallel,
     pkgload,
     polspline,
     readr,
@@ -71,4 +72,7 @@ Suggests:
 RoxygenNote: 7.3.3
 Encoding: UTF-8
 Config/testthat/edition: 3
+Config/testthat/parallel: true
+Config/testthat/start-first: featureEngineering, CyclopsTransferLearning, imputationIterative,
+    UploadToDatabase, saveloadplp, imputationSimple, multiplePlp, sampling
 Roxygen: list(markdown = TRUE)

@@ -105,6 +105,8 @@ reference:
       - createPreprocessSettings
       - createHyperparameterSettings
       - createTuningMetric
+      - tuningMetrics
+      - stopCandidate
   - title: "Optional design settings"
     desc: >
       Settings for optional steps that can be used in the PLP pipeline
@@ -244,6 +246,7 @@ reference:
   - title: "Helper/utility functions"
     contents:
       - listAppend
+      - recordFeatureEngineeringStep
       - listCartesian
       - createTempModelLoc
       - configurePython

@@ -49,6 +49,9 @@ insertRunPlpToSqlite <- function(
 
   # add validation results if entered
   if (!is.null(externalValidatePlp)) {
+    if (inherits(x = externalValidatePlp, what = "externalValidatePlp")) {
+      externalValidatePlp <- list(externalValidatePlp)
+    }
     if (inherits(x = externalValidatePlp, what = "list")) {
       for (i in 1:length(externalValidatePlp)) {
         tryCatch(
@@ -104,26 +107,46 @@ insertRunPlpToSqlite <- function(
 #' @param databaseList             A list created by \code{createDatabaseList} to specify the databases
 #' @param sqliteLocation               (string) location of directory where the sqlite database will be saved
 #' @param skipDiagnostics             Whether to skip uploading the diagnostics
+#' @param deleteTables                 If TRUE any results already in the sqlite database are removed
+#'                                     first. Use FALSE to add results to an existing database.
 #'
 #' @return
 #' Returns the location of the sqlite database file
-#' @examplesIf rlang::is_installed("RSQLite") && rlang::is_installed("Eunomia") && rlang::is_installed("curl") && curl::has_internet()
+#' @examplesIf rlang::is_installed("RSQLite")
 #' \donttest{ \dontshow{ # takes too long }
-#' plpData <- getEunomiaPlpData()
+#' data("simulationProfile")
+#' plpData <- simulatePlpData(simulationProfile, n = 150, seed = 42)
 #' saveLoc <- file.path(tempdir(), "insertResultsToSqlite")
-#' results <- runPlp(plpData, outcomeId = 3, analysisId = 1, saveDirectory = saveLoc)
-#' databaseFile <- insertResultsToSqlite(saveLoc, cohortDefinitions = NULL, 
-#'                                       sqliteLocation = file.path(saveLoc, "sqlite"))
+#' results <- runPlp(
+#'   plpData,
+#'   outcomeId = 3,
+#'   analysisId = 1,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = FALSE
+#'   ),
+#'   saveDirectory = saveLoc
+#' )
+#' databaseFile <- insertResultsToSqlite(
+#'   saveLoc,
+#'   cohortDefinitions = NULL,
+#'   sqliteLocation = file.path(saveLoc, "sqlite")
+#' )
 #' # check there is some data in the database
-#' library(DatabaseConnector)
-#' connectionDetails <- createConnectionDetails(
+#' connectionDetails <- DatabaseConnector::createConnectionDetails(
 #'   dbms = "sqlite",
-#'   server = databaseFile)
-#' conn <- connect(connectionDetails)
+#'   server = databaseFile
+#' )
+#' conn <- DatabaseConnector::connect(connectionDetails)
 #' # All tables should be created
-#' getTableNames(conn, databaseSchema = "main")
+#' DatabaseConnector::getTableNames(conn, databaseSchema = "main")
 #' # There is data in the tables
-#' querySql(conn, "SELECT * FROM main.model_designs limit 10")
+#' DatabaseConnector::querySql(conn, "SELECT * FROM main.model_designs limit 10")
+#' DatabaseConnector::disconnect(conn)
 #' # clean up
 #' unlink(saveLoc, recursive = TRUE)
 #' }
@@ -133,7 +156,8 @@ insertResultsToSqlite <- function(
     cohortDefinitions = NULL,
     databaseList = NULL,
     sqliteLocation = file.path(resultLocation, "sqlite"),
-    skipDiagnostics = FALSE
+    skipDiagnostics = FALSE,
+    deleteTables = TRUE
     ) {
   if (!dir.exists(sqliteLocation)) {
     dir.create(sqliteLocation, recursive = TRUE)
@@ -150,7 +174,7 @@ insertResultsToSqlite <- function(
     connectionDetails = connectionDetails,
     targetDialect = "sqlite",
     resultSchema = "main",
-    deleteTables = TRUE,
+    deleteTables = deleteTables,
     createTables = TRUE,
     tablePrefix = ""
   )
@@ -189,7 +213,10 @@ insertResultsToSqlite <- function(
 #' @param connectionDetails            The database connection details
 #' @param targetDialect                The database management system being used
 #' @param resultSchema                 The name of the database schema that the result tables will be created.
-#' @param deleteTables                 If true any existing tables matching the PatientLevelPrediction result tables names will be deleted
+#' @param deleteTables                 If TRUE, existing PatientLevelPrediction result tables (and the
+#'                                     migration tables) in the schema are deleted first, with all
+#'                                     their results. FALSE by default, so results are never removed
+#'                                     unless asked for.
 #' @param createTables                 If true the PatientLevelPrediction result tables will be created
 #' @param tablePrefix         A string that appends to the PatientLevelPrediction result tables
 #' @param tempEmulationSchema          The temp schema used when the database management system is oracle
@@ -198,30 +225,35 @@ insertResultsToSqlite <- function(
 #'
 #' @return
 #' Returns NULL but creates or deletes the required tables in the specified database schema(s).
-#' @examplesIf rlang::is_installed("RSQLite")
-#' # create a sqlite database with the PatientLevelPrediction result tables
-#' connectionDetails <- DatabaseConnector::createConnectionDetails(
-#'   dbms = "sqlite",
-#'   server = file.path(tempdir(), "test.sqlite"))
-#' createPlpResultTables(connectionDetails = connectionDetails,
-#'                       targetDialect = "sqlite",
-#'                       resultSchema = "main",
-#'                       tablePrefix = "plp_")
-#' # delete the tables
-#' createPlpResultTables(connectionDetails = connectionDetails,
-#'                       targetDialect = "sqlite",
-#'                       resultSchema = "main",
-#'                       deleteTables = TRUE,
-#'                       createTables = FALSE,
-#'                       tablePrefix = "plp_")
-#' # clean up the database file
-#' unlink(file.path(tempdir(), "test.sqlite"))
+#' @examples
+#' \donttest{
+#' if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager")) {
+#'   # create a sqlite database with the PatientLevelPrediction result tables
+#'   dbFile <- tempfile(fileext = ".sqlite")
+#'   connectionDetails <- DatabaseConnector::createConnectionDetails(
+#'     dbms = "sqlite",
+#'     server = dbFile)
+#'   createPlpResultTables(connectionDetails = connectionDetails,
+#'                         targetDialect = "sqlite",
+#'                         resultSchema = "main",
+#'                         tablePrefix = "plp_")
+#'   # delete the tables
+#'   createPlpResultTables(connectionDetails = connectionDetails,
+#'                         targetDialect = "sqlite",
+#'                         resultSchema = "main",
+#'                         deleteTables = TRUE,
+#'                         createTables = FALSE,
+#'                         tablePrefix = "plp_")
+#'   # clean up the database file
+#'   unlink(dbFile)
+#' }
+#' }
 #' @export
 createPlpResultTables <- function(
     connectionDetails,
     targetDialect = "postgresql",
     resultSchema,
-    deleteTables = TRUE,
+    deleteTables = FALSE,
     createTables = TRUE,
     tablePrefix = "",
     tempEmulationSchema = getOption("sqlRenderTempEmulationSchema"),
@@ -229,68 +261,71 @@ createPlpResultTables <- function(
   conn <- DatabaseConnector::connect(connectionDetails = connectionDetails)
   on.exit(DatabaseConnector::disconnect(conn))
 
-  tablesExists <- sum(tolower(getPlpResultTables()) %in% tolower(DatabaseConnector::getTableNames(connection = conn, databaseSchema = resultSchema)))
-  tablesExists <- tablesExists == length(getPlpResultTables())
+  if (tablePrefix != "") {
+    tablePrefix <- paste0(toupper(gsub("_", "", gsub(" ", "", tablePrefix))), "_")
+  }
 
-  if (!tablesExists) {
-    ParallelLogger::logInfo("All or some PLP result tables do not exist, tables being recreated")
-    if (deleteTables) {
-      ParallelLogger::logInfo("Deleting existing tables")
+  if (deleteTables) {
+    ParallelLogger::logInfo("Deleting existing PLP result tables")
+    deleteTables(
+      conn = conn,
+      databaseSchema = resultSchema,
+      targetDialect = targetDialect,
+      tempEmulationSchema = tempEmulationSchema,
+      # the migration state has to go with the tables so migrations re-run on the new ones
+      tableNames = c(getPlpResultTables(), "MIGRATION", "PACKAGE_VERSION"),
+      tablePrefix = tablePrefix
+    )
+  }
 
-      tableNames <- getPlpResultTables()
+  existing <- tolower(paste0(tablePrefix, getPlpResultTables())) %in%
+    tolower(DatabaseConnector::getTableNames(connection = conn, databaseSchema = resultSchema))
+  tablesExist <- all(existing)
 
-      deleteTables(
-        conn = conn,
-        databaseSchema = resultSchema,
-        targetDialect = targetDialect,
-        tempEmulationSchema = tempEmulationSchema,
-        tableNames = tableNames,
-        tablePrefix = tablePrefix
+  if (createTables && !tablesExist) {
+    if (any(existing)) {
+      errorMessage <- paste0(
+        "Some PLP result tables already exist in ", resultSchema, " but not all. ",
+        "Use deleteTables = TRUE to recreate them, which removes their results."
       )
+      ParallelLogger::logError(errorMessage)
+      stop(errorMessage)
     }
+    ParallelLogger::logInfo("Creating PLP results tables")
 
+    pathToSql <- system.file(
+      paste("sql/", targetDialect,
+        sep = ""
+      ),
+      "PlpResultTables.sql",
+      package = "PatientLevelPrediction"
+    )
 
-    if (createTables) {
-      ParallelLogger::logInfo("Creating PLP results tables")
-
-      if (tablePrefix != "") {
-        tablePrefix <- paste0(toupper(gsub("_", "", gsub(" ", "", tablePrefix))), "_")
-      }
-
+    if (!file.exists(pathToSql)) {
+      # if no dbms specific file use sql_server
       pathToSql <- system.file(
-        paste("sql/", targetDialect,
+        paste("sql/", "sql_server",
           sep = ""
         ),
         "PlpResultTables.sql",
         package = "PatientLevelPrediction"
       )
-
-      if (!file.exists(pathToSql)) {
-        # if no dbms specific file use sql_server
-        pathToSql <- system.file(
-          paste("sql/", "sql_server",
-            sep = ""
-          ),
-          "PlpResultTables.sql",
-          package = "PatientLevelPrediction"
-        )
-      }
-
-      sql <- readChar(pathToSql, file.info(pathToSql)$size)
-      renderedSql <- SqlRender::render(
-        sql = sql[1],
-        my_schema = resultSchema,
-        string_to_append = tablePrefix
-      )
-      renderedSql <- SqlRender::translate(
-        sql = renderedSql,
-        targetDialect = targetDialect,
-        tempEmulationSchema = tempEmulationSchema
-      )
-
-      DatabaseConnector::executeSql(conn, renderedSql)
     }
-  } else {
+
+    sql <- readChar(pathToSql, file.info(pathToSql)$size)
+    renderedSql <- SqlRender::render(
+      sql = sql[1],
+      my_schema = resultSchema,
+      string_to_append = tablePrefix
+    )
+    renderedSql <- SqlRender::translate(
+      sql = renderedSql,
+      targetDialect = targetDialect,
+      tempEmulationSchema = tempEmulationSchema
+    )
+
+    DatabaseConnector::executeSql(conn, renderedSql)
+  } else if (tablesExist) {
     ParallelLogger::logInfo("PLP result tables already exist")
   }
   
@@ -302,17 +337,6 @@ createPlpResultTables <- function(
       databaseSchema = resultSchema,
       tablePrefix = tablePrefix
     )
-  } else {
-    ParallelLogger::logInfo("Deleting PLP migration tables") 
-    migrationTableNames <- c("MIGRATION", "PACKAGE_VERSION") 
-    deleteTables(
-        conn = conn,
-        databaseSchema = resultSchema,
-        targetDialect = targetDialect,
-        tempEmulationSchema = tempEmulationSchema,
-        tableNames = migrationTableNames,
-        tablePrefix = tablePrefix
-      )
   }
 }
 
@@ -739,7 +763,8 @@ insertModelInDatabase <- function(
   hyperparameterSettings <- NULL
   if (!is.null(model$modelDesign) && is.list(model$modelDesign)) {
     hyperparameterSettings <- sanitizeHyperparameterSettingsForDatabase(
-      model$modelDesign$hyperparameterSettings
+      model$modelDesign$hyperparameterSettings,
+      modelSettings = model$modelDesign$modelSettings
     )
   }
   trainDetails <- list(
@@ -842,11 +867,62 @@ sanitizeTuningMetricForDatabase <- function(tuningMetric) {
     return(NULL)
   }
 
-  list(
+  sanitized <- list(
     name = tuningMetric$name,
     maximize = tuningMetric$maximize,
     funArgs = sanitizeObjectForDatabaseJson(tuningMetric$funArgs)
   )
+  builtIn <- if (is.character(tuningMetric$name)) {
+    list(AUC = aucMetric, AUPRC = auprcMetric, logLikelihood = logLikelihoodMetric)[[tuningMetric$name]]
+  }
+  if (is.function(tuningMetric$fun)) {
+    fingerprint <- fingerprintFunction(tuningMetric$fun)
+    if (is.null(builtIn) || !identical(fingerprint, fingerprintFunction(builtIn$fun))) {
+      sanitized$funFingerprint <- fingerprint
+    }
+  }
+  sanitized
+}
+
+# Identifies a function by its code and the captured values it uses, so that designs
+# differing only in a custom function get separate rows. Unused enclosing variables
+# are ignored because they vary between runs without changing the function.
+fingerprintFunction <- function(fn, seen = new.env(parent = emptyenv())) {
+  captured <- list()
+  env <- environment(fn)
+  if (is.environment(env)) {
+    assign(format(env), TRUE, envir = seen)
+  }
+  remaining <- unique(all.names(body(fn)))
+  while (is.environment(env) && !nzchar(environmentName(env)) && length(remaining) > 0) {
+    found <- sort(intersect(remaining, ls(env, all.names = TRUE)))
+    remaining <- setdiff(remaining, found)
+    for (name in found) {
+      value <- tryCatch(get(name, envir = env), error = function(e) NULL)
+      captured[[name]] <- if (is.function(value)) {
+        if (exists(format(environment(value)), envir = seen, inherits = FALSE)) {
+          deparse(value)
+        } else {
+          fingerprintFunction(value, seen)
+        }
+      } else {
+        sanitizeObjectForDatabaseJson(value)
+      }
+    }
+    env <- parent.env(env)
+  }
+  digest::digest(list(code = deparse(fn), captured = captured), algo = "sha256")
+}
+
+fingerprintGenerator <- function(generator) {
+  if (is.character(generator)) {
+    return(NULL)
+  }
+  if (is.function(generator)) {
+    return(fingerprintFunction(generator))
+  }
+  methods <- intersect(c("initialize", "getNext", "finalize"), names(generator))
+  digest::digest(lapply(methods, function(name) fingerprintFunction(generator[[name]])), algo = "sha256")
 }
 
 sanitizeGeneratorForDatabase <- function(generator) {
@@ -856,24 +932,62 @@ sanitizeGeneratorForDatabase <- function(generator) {
   if (is.function(generator)) {
     return(list(type = "function"))
   }
+  if (is.character(generator)) {
+    return(list(type = "name", name = generator))
+  }
   list(
     type = paste(class(generator), collapse = "/"),
     methods = intersect(c("initialize", "getNext", "finalize"), names(generator))
   )
 }
 
-sanitizeHyperparameterSettingsForDatabase <- function(hyperparameterSettings) {
+# modelSettings: the model the settings tune. A model that names its own
+# default metric (such as iterative hard thresholding) is tuned on it when the
+# settings do not name one, and that metric is the one written; other models
+# get the settings' metric, as before.
+sanitizeHyperparameterSettingsForDatabase <- function(hyperparameterSettings, modelSettings = NULL) {
   if (is.null(hyperparameterSettings)) {
     return(NULL)
   }
+  tuningMetric <- hyperparameterSettings$tuningMetric
+  if (isTRUE(hyperparameterSettings$tuningMetricIsDefault) &&
+    !is.null(modelSettings$settings$tuningMetric)) {
+    tuningMetric <- tryCatch(
+      resolveTuningMetric(hyperparameterSettings, modelSettings$settings),
+      error = function(e) tuningMetric
+    )
+  }
 
-  list(
+  generator <- sanitizeGeneratorForDatabase(hyperparameterSettings$generator)
+  if (!is.null(generator)) {
+    generator$fingerprint <- fingerprintGenerator(hyperparameterSettings$generator)
+  }
+
+  result <- list(
     search = hyperparameterSettings$search,
-    tuningMetric = sanitizeTuningMetricForDatabase(hyperparameterSettings$tuningMetric),
+    tuningMetric = sanitizeTuningMetricForDatabase(tuningMetric),
     sampleSize = hyperparameterSettings$sampleSize,
     randomSeed = hyperparameterSettings$randomSeed,
-    generator = sanitizeGeneratorForDatabase(hyperparameterSettings$generator)
+    generator = generator
   )
+  # the default validation is not written, so settings that use it keep the
+  # JSON, and the database id, they had before the setting existed
+  validation <- hyperparameterSettings$validation %||% "cv"
+  if (!identical(validation, "cv")) {
+    result$validation <- validation
+  }
+  # likewise for the newer settings that change the results; foldWorkers
+  # does not change them and is not written
+  if (length(hyperparameterSettings$generatorArgs) > 0) {
+    result$generatorArgs <- sanitizeObjectForDatabaseJson(hyperparameterSettings$generatorArgs)
+  }
+  selector <- hyperparameterSettings$selector
+  if (is.character(selector)) {
+    result$selector <- list(type = "name", name = selector)
+  } else if (is.function(selector)) {
+    result$selector <- list(type = "function", fingerprint = fingerprintFunction(selector))
+  }
+  result
 }
 
 addModel <- function(
@@ -998,6 +1112,39 @@ addModel <- function(
       ),
       tempEmulationSchema = tempEmulationSchema
     )
+  } else {
+    # The model files are overwritten, so the row has to describe the new fit
+    sql <- "UPDATE @my_schema.@string_to_appendmodels SET
+    analysis_id = '@analysis_id',
+    model_type = '@model_type',
+    plp_model_file = '@plp_model_file',
+    train_details = '@train_details',
+    preprocessing = '@preprocessing',
+    execution_date_time = '@execution_date_time',
+    training_time = '@training_time',
+    intercept = @intercept
+    WHERE model_design_id = @model_design_id AND database_id = @database_id"
+    sql <- SqlRender::render(
+      sql,
+      my_schema = resultSchema,
+      analysis_id = analysisId,
+      model_design_id = modelDesignId,
+      database_id = databaseId,
+      model_type = modelType,
+      plp_model_file = plpModelFile,
+      train_details = trainDetails,
+      preprocessing = preprocessing,
+      execution_date_time = executionDateTime,
+      training_time = trainingTime,
+      intercept = intercept,
+      string_to_append = tablePrefix
+    )
+    sql <- SqlRender::translate(
+      sql,
+      targetDialect = targetDialect,
+      tempEmulationSchema = tempEmulationSchema
+    )
+    DatabaseConnector::executeSql(conn, sql)
   }
 
   return(result$modelId[1])
@@ -1093,8 +1240,9 @@ deleteTables <- function(
     tableNames,
     tablePrefix) {
   if (tablePrefix != "") {
-    tableNames <- tolower(paste0(gsub("_", "", gsub(" ", "", tablePrefix)), "_", tableNames))
+    tableNames <- paste0(gsub("_", "", gsub(" ", "", tablePrefix)), "_", tableNames)
   }
+  tableNames <- tolower(tableNames)
 
   alltables <- tolower(DatabaseConnector::getTableNames(
     connection = conn,
@@ -1102,49 +1250,33 @@ deleteTables <- function(
   ))
 
 
-  for (tb in tableNames) {
-    if (tb %in% alltables) {
-      if (targetDialect != "sqlite") {
-        sql <- "TRUNCATE TABLE @my_schema.@table"
-        sql <- SqlRender::render(
-          sql,
-          my_schema = databaseSchema,
-          table = tb
-        )
-        sql <- SqlRender::translate(
-          sql,
-          targetDialect = targetDialect,
-          tempEmulationSchema = tempEmulationSchema
-        )
-        DatabaseConnector::executeSql(conn, sql)
-      } else {
-        sql <- "DELETE FROM @my_schema.@table"
-        sql <- SqlRender::render(
-          sql,
-          my_schema = databaseSchema,
-          table = tb
-        )
-        sql <- SqlRender::translate(
-          sql,
-          targetDialect = targetDialect,
-          tempEmulationSchema = tempEmulationSchema
-        )
-        DatabaseConnector::executeSql(conn, sql)
-      }
-      sql <- "DROP TABLE @my_schema.@table"
-      sql <- SqlRender::render(
-        sql,
-        my_schema = databaseSchema,
-        table = tb
-      )
-      sql <- SqlRender::translate(
-        sql,
-        targetDialect = targetDialect,
-        tempEmulationSchema = tempEmulationSchema
-      )
-      DatabaseConnector::executeSql(conn, sql)
-    }
+  tablesToDelete <- tableNames[tableNames %in% alltables]
+  if (length(tablesToDelete) == 0L) {
+    return(invisible(NULL))
   }
+  clearVerb <- if (targetDialect != "sqlite") "TRUNCATE TABLE" else "DELETE FROM"
+  statements <- unlist(lapply(tablesToDelete, function(tb) {
+    c(
+      paste0(clearVerb, " @my_schema.", tb, ";"),
+      paste0("DROP TABLE @my_schema.", tb, ";")
+    )
+  }))
+  sql <- paste(statements, collapse = "\n")
+  sql <- SqlRender::render(
+    sql,
+    my_schema = databaseSchema
+  )
+  sql <- SqlRender::translate(
+    sql,
+    targetDialect = targetDialect,
+    tempEmulationSchema = tempEmulationSchema
+  )
+  DatabaseConnector::executeSql(
+    conn,
+    sql,
+    progressBar = FALSE,
+    reportOverallTime = FALSE
+  )
 }
 
 
@@ -1261,9 +1393,11 @@ addCohort <- function(
     json <- as.character(json) # now convert to character
   }
 
-  # reduce the size to save
-  if (!targetDialect %in% c("sqlite", "postgres")) {
-    json <- substr(json, 1, 4000) # TESTING - FIX THIS [TODO]
+  # only platforms where VARCHAR(MAX) has a hard limit get a shortened json
+  truncateJson <- targetDialect %in% c("oracle", "redshift", "pdw", "netezza", "synapse") &&
+    nchar(json) > 4000
+  if (truncateJson) {
+    json <- substr(json, 1, 4000)
   }
 
   # check whether cohort already in COHORT_DEFINITION table:
@@ -1278,14 +1412,19 @@ addCohort <- function(
     tempEmulationSchema = tempEmulationSchema
   )
 
+  matches <- result$json %in% json
+  if (truncateJson) {
+    # a shared prefix does not make cohorts identical, so the id has to agree too
+    matches <- matches & result$cohortDefinitionId == cohortDefinition$cohortId
+  }
   addNew <- FALSE
   if (nrow(result) > 0) {
-    addNew <- json %in% result$json
+    addNew <- any(matches)
     ParallelLogger::logInfo(paste0("json in jsons:", addNew))
   }
 
   if (addNew) {
-    cohortDefinitionId <- result$cohortDefinitionId[result$json %in% json][1] # restrict to 1 if duplicates
+    cohortDefinitionId <- result$cohortDefinitionId[matches][1] # restrict to 1 if duplicates
     ParallelLogger::logInfo(paste0("Cohort ", gsub("'", "", cohortDefinition$cohortName), " exists in cohort_definition with cohort id", cohortDefinitionId))
   } else {
     ParallelLogger::logInfo(paste0("Adding cohort ", gsub("'", "", cohortDefinition$cohortName)))

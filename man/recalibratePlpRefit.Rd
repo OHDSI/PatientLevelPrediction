@@ -17,23 +17,29 @@ data extracted from the CDM.}
 \item{returnModel}{Logical: return the refitted model}
 }
 \value{
-An prediction dataframe with the predictions of the recalibrated model added
+A prediction data frame with the original model's predictions for
+\code{newPopulation} (evaluationType "validation") and one prediction per patient
+from the refitted model (evaluationType "recalibrationRefit"). The refitted
+model is fitted on these same patients, so its predictions are in-sample and
+their performance is optimistic. With \code{returnModel = TRUE}, a list with this
+\code{prediction} and the refitted \code{model}. \code{NULL} if the refit fails.
 }
 \description{
 Recalibrating a model by refitting it
 }
 \examples{
 \donttest{ \dontshow{ # takes too long }
+plpModel <- createGlmModel(
+  coefficients = data.frame(covariateId = c(1002, 8532001), coefficient = c(0.05, 0.3)),
+  intercept = -2
+)
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-saveLoc <- file.path(tempdir(), "recalibratePlpRefit")
-plpResults <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-newData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+newData <- simulatePlpData(simulationProfile, n = 150, seed = 42)
 newPopulation <- createStudyPopulation(newData, outcomeId = 3)
-predictions <- recalibratePlpRefit(plpModel = plpResults$model, 
-                                   newPopulation = newPopulation, 
-                                   newData = newData)
-# clean up
-unlink(saveLoc, recursive = TRUE)
+predictions <- recalibratePlpRefit(
+  plpModel = plpModel,
+  newPopulation = newPopulation,
+  newData = newData
+)
 }
 }

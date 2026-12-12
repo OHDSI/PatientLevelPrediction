@@ -28,10 +28,9 @@ Redundant features are features that within an analysisId together cover
 all obervations.
 }
 \examples{
-library(dplyr)
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+plpData <- simulatePlpData(simulationProfile, n = 50, seed = 42)
 preProcessedData <- preprocessData(plpData$covariateData, createPreprocessSettings())
 # check age is normalized by max value
-preProcessedData$covariates \%>\% dplyr::filter(.data$covariateId == 1002)
+dplyr::filter(preProcessedData$covariates, .data$covariateId == 1002)
 }

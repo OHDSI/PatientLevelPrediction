@@ -7,7 +7,7 @@
 ^.vscode$
 standalone
 deploy.sh
-extras/*
+^extras(/|$)
 man-roxygen
 compare_versions
 .github
@@ -28,3 +28,4 @@ _pkgdown.yml
 .cache
 ^\.git$
 ^results$
+^\.scribe$

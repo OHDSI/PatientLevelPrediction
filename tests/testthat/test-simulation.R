@@ -281,6 +281,7 @@ test_that("simulatePlpData rejects outcome models with unavailable covariates", 
 })
 
 test_that("simulation outcome scoring applies PLP model preprocessing", {
+  skip_on_cran()
   covariateData <- Andromeda::andromeda(
     covariates = data.frame(
       rowId = 1,
@@ -294,8 +295,7 @@ test_that("simulation outcome scoring applies PLP model preprocessing", {
     ),
     analysisRef = data.frame(analysisId = 1)
   )
-  class(covariateData) <- "CovariateData"
-  attr(class(covariateData), "package") <- "FeatureExtraction"
+  covariateData <- asCovariateData(covariateData)
 
   plpModel <- list(
     model = list(
@@ -426,6 +426,7 @@ test_that("simulatePlpBenchmarkData generates known risks from sampled covariate
 })
 
 test_that("simulatePlpBenchmarkData resamples Andromeda covariateData", {
+  skip_on_cran()
   covariateData <- Andromeda::andromeda(
     covariates = data.frame(
       rowId = c(1, 2, 3, 3),
@@ -483,9 +484,20 @@ test_that("simulatePlpBenchmarkData resamples Andromeda covariateData", {
   covariate100[simulatedCovariates$rowId[simulatedCovariates$covariateId == 100]] <-
     simulatedCovariates$covariateValue[simulatedCovariates$covariateId == 100]
   expect_equal(truth$linearPredictor, -2 + 0.75 * covariate100)
+
+  # simulation truth and settings survive save/load
+  saveLoc <- file.path(tempdir(), paste0("benchmarkSaveLoad", sample.int(1e6, 1)))
+  on.exit(unlink(saveLoc, recursive = TRUE), add = TRUE)
+  savePlpData(benchmarkData, saveLoc)
+  loadedData <- loadPlpData(saveLoc)
+  on.exit(Andromeda::close(loadedData$covariateData), add = TRUE)
+  expect_equal(loadedData$simulationSettings, benchmarkData$simulationSettings)
+  expect_equal(loadedData$simulationTruth, benchmarkData$simulationTruth)
+  expect_null(attr(loadedData, "simulationTruth"))
 })
 
 test_that("simulatePlpBenchmarkData uses predictPlp for PLP model outcome generation", {
+  skip_on_cran()
   covariateData <- Andromeda::andromeda(
     covariates = data.frame(
       rowId = c(1, 2),
@@ -542,39 +554,30 @@ test_that("simulatePlpBenchmarkData uses predictPlp for PLP model outcome genera
   expect_true(any(simulatedCovariates$covariateValue == 20))
 })
 
-test_that("simulatePlpBenchmarkData accepts runPlp results as outcome models", {
-  covariateData <- Andromeda::andromeda(
-    covariates = data.frame(rowId = 1, covariateId = 100, covariateValue = 1),
-    covariateRef = data.frame(covariateId = 100, covariateName = "test covariate", analysisId = 1),
-    analysisRef = data.frame(analysisId = 1, analysisName = "binary", isBinary = "Y")
+test_that("normalizeBenchmarkOutcomeModel unwraps runPlp results and passes plpModels and coefficients", {
+  model <- createGlmModel(
+    coefficients = data.frame(covariateId = 100, coefficient = 0.5),
+    intercept = -1
   )
-  on.exit(Andromeda::close(covariateData), add = TRUE)
+  plpResult <- structure(list(model = model), class = "runPlp")
 
-  plpData <- list(
-    cohorts = data.frame(rowId = 1, subjectId = 1, targetId = 1, daysToObsEnd = 365),
-    outcomes = data.frame(rowId = integer(), outcomeId = integer(), outcomeCount = integer(), daysToEvent = integer()),
-    covariateData = covariateData,
-    metaData = list(databaseDetails = list(outcomeIds = 3))
+  normalizedResult <- PatientLevelPrediction:::normalizeBenchmarkOutcomeModel(plpResult)
+  expect_equal(normalizedResult$type, "plpModel")
+  expect_identical(normalizedResult$model, model)
+
+  normalizedModel <- PatientLevelPrediction:::normalizeBenchmarkOutcomeModel(model)
+  expect_equal(normalizedModel$type, "plpModel")
+  expect_identical(normalizedModel$model, model)
+
+  coefs <- c("(Intercept)" = -1, "100" = 0.5)
+  normalizedCoefs <- PatientLevelPrediction:::normalizeBenchmarkOutcomeModel(coefs)
+  expect_equal(normalizedCoefs$type, "coefficients")
+  expect_equal(normalizedCoefs$coefficients, coefs)
+
+  expect_error(
+    PatientLevelPrediction:::normalizeBenchmarkOutcomeModel(structure(list(), class = "runPlp")),
+    "does not contain a model"
   )
-  class(plpData) <- "plpData"
-
-  plpResult <- list(
-    model = createGlmModel(
-      coefficients = data.frame(covariateId = 100, coefficient = 0.5),
-      intercept = -1
-    )
-  )
-  class(plpResult) <- "runPlp"
-
-  benchmarkData <- simulatePlpBenchmarkData(
-    plpData = plpData,
-    outcomeModel = plpResult,
-    n = 3,
-    seed = 42
-  )
-  on.exit(Andromeda::close(benchmarkData$covariateData), add = TRUE)
-
-  expect_equal(benchmarkData$simulationTruth$linearPredictor, rep(-0.5, 3))
 })
 
 test_that("simulatePlpBenchmarkData can omit simulation truth", {
@@ -601,40 +604,6 @@ test_that("simulatePlpBenchmarkData can omit simulation truth", {
   expect_null(attr(benchmarkData, "simulationTruth"))
   expect_null(benchmarkData$simulationTruth)
   expect_equal(benchmarkData$simulationSettings$returnTruth, FALSE)
-})
-
-test_that("simulatePlpBenchmarkData truth and settings survive save/load", {
-  covariateData <- Andromeda::andromeda(
-    covariates = data.frame(rowId = 1:2, covariateId = 100, covariateValue = c(0, 1)),
-    covariateRef = data.frame(covariateId = 100, covariateName = "test covariate", analysisId = 1)
-  )
-  on.exit(Andromeda::close(covariateData), add = TRUE)
-
-  plpData <- list(
-    cohorts = data.frame(rowId = 1:2, subjectId = 1:2, targetId = 1, daysToObsEnd = 365),
-    outcomes = data.frame(rowId = integer(), outcomeId = integer(), outcomeCount = integer(), daysToEvent = integer()),
-    covariateData = covariateData,
-    metaData = list(databaseDetails = list(outcomeIds = 3))
-  )
-  class(plpData) <- "plpData"
-
-  benchmarkData <- simulatePlpBenchmarkData(
-    plpData = plpData,
-    outcomeModel = c("(Intercept)" = -1, "100" = 1),
-    n = 5,
-    seed = 42
-  )
-  on.exit(Andromeda::close(benchmarkData$covariateData), add = TRUE)
-
-  saveLoc <- file.path(tempdir(), paste0("benchmarkSaveLoad", sample.int(1e6, 1)))
-  on.exit(unlink(saveLoc, recursive = TRUE), add = TRUE)
-  savePlpData(benchmarkData, saveLoc)
-  loadedData <- loadPlpData(saveLoc)
-  on.exit(Andromeda::close(loadedData$covariateData), add = TRUE)
-
-  expect_equal(loadedData$simulationSettings, benchmarkData$simulationSettings)
-  expect_equal(loadedData$simulationTruth, benchmarkData$simulationTruth)
-  expect_null(attr(loadedData, "simulationTruth"))
 })
 
 test_that("simulatePlpBenchmarkData returns well-formed data when no outcomes are generated", {
@@ -986,24 +955,175 @@ test_that("simulatePlpBenchmarkData rejects temporal covariate data", {
   )
 })
 
-test_that("simulatePlpBenchmarkData targets outcome rate with shifted linear predictors", {
-  plpData <- list(
-    cohorts = data.frame(rowId = 1:2, subjectId = 1:2, targetId = 1, daysToObsEnd = 365),
-    covariateData = list(
-      covariates = data.frame(rowId = 1:2, covariateId = 100, covariateValue = c(0, 1)),
-      covariateRef = data.frame(covariateId = 100, covariateName = "test covariate", analysisId = 1)
-    ),
-    metaData = list(databaseDetails = list(outcomeIds = 3))
+test_that("adjustBenchmarkLinearPredictor targets outcome rate with shifted linear predictors", {
+  lp <- rep(c(100, 101), times = 10)
+  adjusted <- PatientLevelPrediction:::adjustBenchmarkLinearPredictor(
+    linearPredictor = lp,
+    targetOutcomeRate = 0.2
   )
-  class(plpData) <- "plpData"
+  expect_equal(mean(stats::plogis(adjusted)), 0.2, tolerance = 1e-5)
+  expect_true(is.finite(attr(adjusted, "interceptAdjustment")))
+  expect_equal(as.numeric(adjusted), lp + attr(adjusted, "interceptAdjustment"))
+})
 
-  benchmarkData <- simulatePlpBenchmarkData(
-    plpData = plpData,
-    outcomeModel = c("(Intercept)" = 100, "100" = 1),
-    n = 20,
-    targetOutcomeRate = 0.2,
-    seed = 42
+test_that("simulatePlpData keeps cohort gender consistent with the gender covariates", {
+  utils::data("simulationProfile", package = "PatientLevelPrediction", envir = environment())
+  simulated <- simulatePlpData(simulationProfile, n = 400, seed = 123)
+  on.exit(Andromeda::close(simulated$covariateData), add = TRUE)
+  genderCovariates <- as.data.frame(
+    simulated$covariateData$covariates %>%
+      dplyr::filter(.data$covariateId %in% c(8532001, 8507001)) %>%
+      dplyr::collect()
   )
-  truth <- benchmarkData$simulationTruth
-  expect_equal(mean(truth$trueRisk), 0.2, tolerance = 1e-5)
+  cohorts <- simulated$cohorts
+
+  # Each person has exactly one gender covariate and it matches the cohort gender.
+  expect_equal(sort(as.numeric(genderCovariates$rowId)), sort(as.numeric(cohorts$rowId)))
+  genderCovariates <- genderCovariates[order(genderCovariates$rowId), ]
+  expect_equal(
+    as.numeric(genderCovariates$covariateId),
+    ifelse(cohorts$gender[order(cohorts$rowId)] == 8532, 8532001, 8507001)
+  )
+  prevalence <- simulationProfile$covariateInfo$covariatePrevalence
+  femaleShare <- prevalence[["8532001"]] / (prevalence[["8532001"]] + prevalence[["8507001"]])
+  expect_equal(mean(cohorts$gender == 8532), femaleShare, tolerance = 0.05)
+})
+
+test_that("simulateGenderCovariates handles profiles missing gender covariates", {
+  withr::local_seed(1)
+  noGender <- simulateGenderCovariates(c("1002" = 1), n = 100)
+  expect_null(noGender$covariates)
+  expect_equal(sum(noGender$gender == 8507), 50)
+  expect_setequal(noGender$gender, c(8532, 8507))
+
+  onlyFemale <- simulateGenderCovariates(c("1002" = 1, "8532001" = 0.3), n = 100)
+  expect_equal(sum(onlyFemale$gender == 8532), 30, tolerance = 2)
+  expect_equal(onlyFemale$covariateIds, 8532001)
+  expect_equal(unique(onlyFemale$covariates$covariateId), 8532001)
+  expect_equal(sort(onlyFemale$covariates$rowId), which(onlyFemale$gender == 8532))
+
+  onlyMale <- simulateGenderCovariates(c("8507001" = 0.25), n = 100)
+  expect_equal(sum(onlyMale$gender == 8507), 25, tolerance = 2)
+  expect_equal(unique(onlyMale$covariates$covariateId), 8507001)
+
+  zeroPrevalence <- simulateGenderCovariates(c("8532001" = 0, "8507001" = 0), n = 10)
+  expect_equal(sum(zeroPrevalence$gender == 8507), 5)
+})
+
+test_that("simulatePlpData preserves configured outcome ids in metadata, attrition, and default population", {
+  utils::data("simulationProfile", package = "PatientLevelPrediction", envir = environment())
+  simulateWithOutcomeIds <- function(outcomeIds) {
+    profile <- simulationProfile
+    profile$metaData$databaseDetails$outcomeIds <- outcomeIds
+    profile$outcomeModels <- list(
+      c("(Intercept)" = -1.5, "1002" = 0.01),
+      c("(Intercept)" = -3, "1002" = 0.01)
+    )
+    profile$outcomeModelPlpModels <- list(NULL, NULL)
+    simulatePlpData(profile, n = 50, seed = 42)
+  }
+
+  for (outcomeIds in list(c(99, 3), c(3, 99))) {
+    simulated <- simulateWithOutcomeIds(outcomeIds)
+    expect_equal(simulated$metaData$databaseDetails$outcomeIds, outcomeIds)
+    expect_equal(attr(simulated$outcomes, "metaData")$outcomeIds, outcomeIds)
+
+    attrition <- attr(simulated$cohorts, "metaData")$attrition
+    expect_equal(attrition$outcomeId, outcomeIds)
+    expect_equal(attrition$targetCount, rep(nrow(simulated$cohorts), 2))
+    expect_equal(
+      attrition$outcomes,
+      vapply(outcomeIds, function(id) sum(simulated$outcomes$outcomeId == id), numeric(1))
+    )
+    if (identical(outcomeIds, c(99, 3))) {
+      settings <- createStudyPopulationSettings(
+        includeAllOutcomes = TRUE, removeSubjectsWithPriorOutcome = FALSE,
+        requireTimeAtRisk = FALSE, riskWindowStart = 0, riskWindowEnd = 365
+      )
+      population <- createStudyPopulation(simulated, populationSettings = settings)
+      expect_equal(attr(population, "metaData")$outcomeId, 99)
+      popAttrition <- attr(population, "metaData")$attrition
+      expect_equal(unique(popAttrition$outcomeId), 99)
+      expect_equal(popAttrition$outcomes[1], sum(simulated$outcomes$outcomeId == 99))
+    }
+    Andromeda::close(simulated$covariateData)
+  }
+})
+
+test_that("simulated data for a seed does not depend on Andromeda's random draws", {
+  skip_on_cran()
+  data("simulationProfile", package = "PatientLevelPrediction", envir = environment())
+  simulate <- function() {
+    plpData <- simulatePlpData(simulationProfile, n = 20, seed = 42)
+    withr::defer(Andromeda::close(plpData$covariateData))
+    covariates <- as.data.frame(plpData$covariateData$covariates)
+    list(
+      cohorts = plpData$cohorts,
+      outcomes = plpData$outcomes,
+      covariates = covariates[order(covariates$rowId, covariates$covariateId), ]
+    )
+  }
+  reference <- simulate()
+
+  # Andromeda takes random draws for its temporary tables; here it takes more
+  andromeda <- Andromeda::andromeda
+  local_mocked_bindings(
+    andromeda = function(...) {
+      stats::runif(7)
+      andromeda(...)
+    },
+    .package = "Andromeda"
+  )
+  withMoreDraws <- simulate()
+
+  expect_equal(withMoreDraws, reference, ignore_attr = TRUE)
+})
+
+test_that("simulated data has an analysisRef that feature engineering can use", {
+  data("simulationProfile", package = "PatientLevelPrediction", envir = environment())
+  plpData <- simulatePlpData(simulationProfile, n = 30, seed = 42)
+  withr::defer(Andromeda::close(plpData$covariateData))
+  analysisRef <- as.data.frame(plpData$covariateData$analysisRef)
+  expect_setequal(analysisRef$analysisId, unique(simulationProfile$covariateRef$analysisId))
+  # age in years (analysis 2) is the profile's continuous covariate
+  expect_equal(analysisRef$isBinary[analysisRef$analysisId == 2], "N")
+  expect_equal(analysisRef$missingMeansZero[analysisRef$analysisId == 2], "Y")
+  expect_true(all(analysisRef$isBinary[analysisRef$analysisId != 2] == "Y"))
+
+  # a normalizer finds the continuous covariates through isBinary
+  trainData <- makePlpData(
+    covariateData = plpData$covariateData,
+    labels = data.frame(rowId = plpData$cohorts$rowId, outcomeCount = 0)
+  )
+  engineered <- featureEngineer(trainData, list(createNormalizer(type = "minmax")))
+  age <- engineered$covariateData$covariates %>%
+    dplyr::filter(.data$covariateId == 1002) %>%
+    dplyr::pull(.data$covariateValue)
+  expect_true(length(age) > 0)
+  expect_gte(min(age), 0)
+  expect_lte(max(age), 1)
+})
+
+test_that("a simulation profile keeps the analysisRef of its data", {
+  profile <- list(
+    covariateRef = data.frame(covariateId = c(1002, 8532001), analysisId = c(2, 1)),
+    covariateInfo = list(continuousCovariates = data.frame(covariateId = 1002)),
+    analysisRef = data.frame(
+      analysisId = c(1, 2), analysisName = c("gender", "age"), isBinary = c("Y", "N")
+    )
+  )
+  analysisRef <- simulationAnalysisRef(profile)
+  expect_equal(analysisRef$analysisName, c("gender", "age"))
+  expect_true(all(is.na(analysisRef$missingMeansZero)))
+  # without one, the analyses are rebuilt from the covariateRef
+  profile$analysisRef <- NULL
+  analysisRef <- simulationAnalysisRef(profile)
+  expect_equal(analysisRef$analysisId, c(1, 2))
+  expect_equal(analysisRef$isBinary, c("Y", "N"))
+  expect_equal(analysisRef$missingMeansZero, c(NA, "Y"))
+  # a covariateRef without analysis ids gives an empty analysisRef with the columns
+  profile$covariateRef$analysisId <- NULL
+  analysisRef <- simulationAnalysisRef(profile)
+  expect_equal(nrow(analysisRef), 0)
+  expect_true(all(c("isBinary", "missingMeansZero") %in% colnames(analysisRef)))
 })

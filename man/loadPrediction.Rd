@@ -20,13 +20,18 @@ Loads the prediction dataframe to json
 Loads the prediciton json file
 }
 \examples{
-\donttest{ \dontshow{ # takes too long }
-data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+\donttest{
+prediction <- data.frame(
+  rowIds = c(1, 2, 3),
+  outcomeCount = c(0, 1, 0),
+  value = c(0.1, 0.9, 0.2)
+)
 saveLoc <- file.path(tempdir(), "loadPrediction")
-results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-savePrediction(results$prediction, saveLoc)
+dir.create(saveLoc, recursive = TRUE)
+savePrediction(prediction, saveLoc)
 dir(saveLoc)
 loadedPrediction <- loadPrediction(file.path(saveLoc, "prediction.json"))
+# clean up
+unlink(saveLoc, recursive = TRUE)
 }
 }

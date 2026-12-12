@@ -27,7 +27,8 @@
 #' @param testFraction  (numeric) A real number between 0 and 1
 #' indicating the test set fraction of the data
 #' @param trainFraction (numeric) A real number between 0 and 1 indicating the 
-#' train set fraction of the data. If not set train is equal to 1 - test
+#' train set fraction of the data. If not set train is equal to 1 - test. The
+#' sum of testFraction and trainFraction cannot exceed 1.
 #' @param nfold             (numeric) An integer > 1 specifying the number of
 #' folds used in cross validation
 #' @param splitSeed   (numeric) A seed to use when splitting the data for 
@@ -51,7 +52,7 @@
 #'                           splitSeed=42)
 #' @export
 createDefaultSplitSetting <- function(testFraction = 0.25,
-                                      trainFraction = 0.75,
+                                      trainFraction = 1 - testFraction,
                                       splitSeed = sample(100000, 1),
                                       nfold = 3,
                                       type = "stratified") {
@@ -62,6 +63,11 @@ createDefaultSplitSetting <- function(testFraction = 0.25,
   checkIsClass(trainFraction, c("numeric", "integer"))
   checkHigher(trainFraction, 0)
   checkHigherEqual(-1 * trainFraction, -1)
+
+  if (testFraction + trainFraction > 1) {
+    ParallelLogger::logError("testFraction + trainFraction needs to be <= 1")
+    stop("testFraction + trainFraction needs to be <= 1")
+  }
 
   checkIsClass(nfold, c("numeric", "integer"))
   checkHigher(nfold, 1)
@@ -223,16 +229,17 @@ createOutcomeLimitedSplitSettings <- function(maxTrainingOutcomes,
 #'          }
 #' @examples 
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 100, seed = 42)
 #' population <- createStudyPopulation(plpData)
 #' splitSettings <- createDefaultSplitSetting(testFraction = 0.50, 
-#'                                            trainFraction = 0.50, nfold = 5)
+#'                                            trainFraction = 0.50, nfold = 2,
+#'                                            splitSeed = 42)
 #' data = splitData(plpData, population, splitSettings)
-#' # test data should be ~500 rows (changes because of study population)
+#' # test data should be ~50 rows (changes because of study population)
 #' nrow(data$Test$labels)
-#' # train data should be ~500 rows
+#' # train data should be ~50 rows
 #' nrow(data$Train$labels)
-#' # should be five fold in the train data
+#' # should be two folds in the train data
 #' length(unique(data$Train$folds$index))
 #' @export
 splitData <- function(plpData = plpData,
@@ -244,7 +251,7 @@ splitData <- function(plpData = plpData,
     population = population,
     splitSettings = splitSettings
   )
-  splitId <- do.call(eval(parse(text = fun)), args)
+  splitId <- do.call(resolveHook(fun, "splitting"), args)
 
   # now separate the data:
   if (sum(splitId$index < 0) == 0) {
@@ -279,7 +286,7 @@ splitData <- function(plpData = plpData,
     # add pop size to covariateData as used in tidyCovariates
     attr(trainData$covariateData, "metaData") <- 
       list(populationSize = nrow(trainData$labels))
-    class(trainData$covariateData) <- "CovariateData"
+    trainData$covariateData <- asCovariateData(trainData$covariateData)
 
     result <- list(Train = trainData)
   } else {
@@ -392,7 +399,7 @@ randomSplitter <- function(population, splitSettings) {
     nfold,
     " folds) random stratified split by class"
   ))
-  outPpl <- population$rowId[population$outcomeCount == 1]
+  outPpl <- population$rowId[population$outcomeCount > 0]
   nonPpl <- population$rowId[population$outcomeCount == 0]
 
   nonPpl <- nonPpl[order(stats::runif(length(nonPpl)))]
@@ -475,8 +482,8 @@ timeSplitter <- function(population, splitSettings) {
   }
 
   outPpl <- data.frame(
-    rowId = population$rowId[population$outcomeCount == 1],
-    date = dates[population$outcomeCount == 1]
+    rowId = population$rowId[population$outcomeCount > 0],
+    date = dates[population$outcomeCount > 0]
   )
   nonPpl <- data.frame(
     rowId = population$rowId[population$outcomeCount == 0],
@@ -540,7 +547,7 @@ subjectSplitter <- function(population, splitSettings) {
     set.seed(seed)
   }
 
-  if (length(table(population$outcomeCount)) <= 1 ||
+  if (length(table(population$outcomeCount > 0)) <= 1 ||
     sum(population$outcomeCount > 0) < 10) {
     stop("Outcome only occurs in fewer than 10 people or only one class")
   }
@@ -555,7 +562,7 @@ subjectSplitter <- function(population, splitSettings) {
   ))
 
   # get subejct ids for outcome and split them up
-  outPpl <- unique(population$subjectId[population$outcomeCount == 1])
+  outPpl <- unique(population$subjectId[population$outcomeCount > 0])
 
   # get subject id for non outcome and split them up
   nonPpl <- setdiff(unique(population$subjectId), outPpl)
@@ -655,7 +662,7 @@ outcomeLimitedSplitter <- function(population, splitSettings) {
       type = type
     )
     fallbackFun <- attr(fallbackSettings, "fun")
-    return(do.call(eval(parse(text = fallbackFun)), list(
+    return(do.call(resolveHook(fallbackFun, "splitting"), list(
       population = population,
       splitSettings = fallbackSettings
     )))
@@ -874,7 +881,7 @@ checkOutcomes <- function(population, train, nfold) {
 
   } else {
     # plp default minimum outcomes, less < 10 in total or less than 5 in train folds
-    if (length(table(population$outcomeCount)) <= 1 ||
+    if (length(table(population$outcomeCount > 0)) <= 1 ||
       sum(population$outcomeCount > 0) < 10) {
       stop("Outcome only occurs in fewer than 10 people or only one class")
     }

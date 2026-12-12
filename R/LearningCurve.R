@@ -58,6 +58,9 @@
 #'                                         \item \code{setNaiveBayes()} A naive Bayes model
 #'                                         \item \code{setLightGBM()} A LightGBM model
 #'                                         }
+#' @param hyperparameterSettings     An object of \code{hyperparameterSettings} created using
+#'                                   \code{createHyperparameterSettings}, used to tune the model
+#'                                   at every training fraction (default: the default search and AUC)
 #' @param logSettings                An object of \code{logSettings} created using \code{createLogSettings}
 #'                                   specifying how the logging is done
 #' @param executeSettings            An object of \code{executeSettings} specifying which parts of the analysis to run
@@ -73,13 +76,27 @@
 #' @examplesIf rlang::is_installed("parallel")
 #' \donttest{ \dontshow{ # takes too long }
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1800, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 300, seed = 42)
 #' outcomeId <- 3
-#' modelSettings <- setLassoLogisticRegression(seed=42)
-#' learningCurve <- createLearningCurve(plpData, outcomeId, modelSettings = modelSettings,
-#' saveDirectory = file.path(tempdir(), "learningCurve"), parallel = FALSE)
+#' modelSettings <- setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002))
+#' saveLoc <- file.path(tempdir(), "learningCurve")
+#' learningCurve <- createLearningCurve(
+#'   plpData,
+#'   outcomeId,
+#'   modelSettings = modelSettings,
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   trainFractions = c(0.5, 0.8),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = FALSE
+#'   ),
+#'   saveDirectory = saveLoc,
+#'   parallel = FALSE
+#' )
 #' # clean up
-#' unlink(file.path(tempdir(), "learningCurve"), recursive = TRUE)
+#' unlink(saveLoc, recursive = TRUE)
 #' }
 #' @export
 createLearningCurve <- function(
@@ -108,7 +125,8 @@ createLearningCurve <- function(
       runPreprocessData = TRUE,
       runModelDevelopment = TRUE,
       runCovariateSummary = FALSE
-    )) {
+    ),
+    hyperparameterSettings = createHyperparameterSettings()) {
   if (is.null(saveDirectory)) {
     stop("saveDirectory must be specified")
   }
@@ -156,6 +174,7 @@ createLearningCurve <- function(
         featureEngineeringSettings = featureEngineeringSettings,
         preprocessSettings = preprocessSettings,
         modelSettings = modelSettings,
+        hyperparameterSettings = hyperparameterSettings,
         logSettings = logSettings,
         executeSettings = executeSettings,
         saveDirectory = saveDirectory
@@ -192,6 +211,7 @@ createLearningCurve <- function(
       featureEngineeringSettings = featureEngineeringSettings,
       preprocessSettings = preprocessSettings,
       modelSettings = modelSettings,
+      hyperparameterSettings = hyperparameterSettings,
       logSettings = logSettings,
       executeSettings = executeSettings,
       saveDirectory = saveDirectory
@@ -229,6 +249,7 @@ createLearningCurve <- function(
 
 lcWrapper <- function(settings) {
   plpData <- PatientLevelPrediction::loadPlpData(settings$plpData)
+  on.exit(closeAndromedas(list(plpData$covariateData)), add = TRUE)
   settings$plpData <- quote(plpData)
   result <- tryCatch(
     {
@@ -341,14 +362,15 @@ learningCurveHelper <- function(result, trainFractions) {
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to
 #' file in a different format.
-#' @examplesIf rlang::is_installed("parallel")
-#' \donttest{ \dontshow{ # takes too long to run }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1800, seed = 42)
-#' outcomeId <- 3
-#' modelSettings <- setLassoLogisticRegression(seed=42)
-#' learningCurve <- createLearningCurve(plpData, outcomeId, modelSettings = modelSettings,
-#' saveDirectory = file.path(tempdir(), "learningCurve"), parallel = FALSE)
+#' @examplesIf rlang::is_installed("ggplot2")
+#' \donttest{
+#' learningCurve <- data.frame(
+#'   trainFraction = c(0.25, 0.50, 0.75),
+#'   Train_populationSize = c(250, 500, 750),
+#'   Train_outcomeCount = c(25, 50, 75),
+#'   Train_AUROC = c(0.82, 0.79, 0.77),
+#'   Test_AUROC = c(0.68, 0.72, 0.75)
+#' )
 #' plotLearningCurve(learningCurve)
 #' }
 #' @export

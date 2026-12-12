@@ -22,7 +22,8 @@ createLearningCurve(
   logSettings = createLogSettings(),
   executeSettings = createExecuteSettings(runSplitData = TRUE, runSampleData = FALSE,
     runFeatureEngineering = FALSE, runPreprocessData = TRUE, runModelDevelopment = TRUE,
-    runCovariateSummary = FALSE)
+    runCovariateSummary = FALSE),
+  hyperparameterSettings = createHyperparameterSettings()
 )
 }
 \arguments{
@@ -80,6 +81,10 @@ The default is none.}
 target population who must have a covariate for it to be included in the model training
 and whether to normalise the covariates before training}
 
+\item{hyperparameterSettings}{An object of \code{hyperparameterSettings} created using
+\code{createHyperparameterSettings}, used to tune the model
+at every training fraction (default: the default search and AUC)}
+
 \item{logSettings}{An object of \code{logSettings} created using \code{createLogSettings}
 specifying how the logging is done}
 
@@ -98,13 +103,27 @@ Creates a learning curve object, which can be plotted using the
 \dontshow{if (rlang::is_installed("parallel")) withAutoprint(\{ # examplesIf}
 \donttest{ \dontshow{ # takes too long }
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1800, seed = 42)
+plpData <- simulatePlpData(simulationProfile, n = 300, seed = 42)
 outcomeId <- 3
-modelSettings <- setLassoLogisticRegression(seed=42)
-learningCurve <- createLearningCurve(plpData, outcomeId, modelSettings = modelSettings,
-saveDirectory = file.path(tempdir(), "learningCurve"), parallel = FALSE)
+modelSettings <- setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002))
+saveLoc <- file.path(tempdir(), "learningCurve")
+learningCurve <- createLearningCurve(
+  plpData,
+  outcomeId,
+  modelSettings = modelSettings,
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  trainFractions = c(0.5, 0.8),
+  executeSettings = createExecuteSettings(
+    runSplitData = TRUE,
+    runPreprocessData = FALSE,
+    runModelDevelopment = TRUE,
+    runCovariateSummary = FALSE
+  ),
+  saveDirectory = saveLoc,
+  parallel = FALSE
+)
 # clean up
-unlink(file.path(tempdir(), "learningCurve"), recursive = TRUE)
+unlink(saveLoc, recursive = TRUE)
 }
 \dontshow{\}) # examplesIf}
 }

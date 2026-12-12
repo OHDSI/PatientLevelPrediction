@@ -9,7 +9,8 @@ insertResultsToSqlite(
   cohortDefinitions = NULL,
   databaseList = NULL,
   sqliteLocation = file.path(resultLocation, "sqlite"),
-  skipDiagnostics = FALSE
+  skipDiagnostics = FALSE,
+  deleteTables = TRUE
 )
 }
 \arguments{
@@ -22,6 +23,9 @@ insertResultsToSqlite(
 \item{sqliteLocation}{(string) location of directory where the sqlite database will be saved}
 
 \item{skipDiagnostics}{Whether to skip uploading the diagnostics}
+
+\item{deleteTables}{If TRUE any results already in the sqlite database are removed
+first. Use FALSE to add results to an existing database.}
 }
 \value{
 Returns the location of the sqlite database file
@@ -33,23 +37,41 @@ This function create an sqlite database with the PLP result schema and inserts a
 This function can be used upload PatientLevelPrediction results into an sqlite database
 }
 \examples{
-\dontshow{if (rlang::is_installed("RSQLite") && rlang::is_installed("Eunomia") && rlang::is_installed("curl") && curl::has_internet()) withAutoprint(\{ # examplesIf}
+\dontshow{if (rlang::is_installed("RSQLite")) withAutoprint(\{ # examplesIf}
 \donttest{ \dontshow{ # takes too long }
-plpData <- getEunomiaPlpData()
+data("simulationProfile")
+plpData <- simulatePlpData(simulationProfile, n = 150, seed = 42)
 saveLoc <- file.path(tempdir(), "insertResultsToSqlite")
-results <- runPlp(plpData, outcomeId = 3, analysisId = 1, saveDirectory = saveLoc)
-databaseFile <- insertResultsToSqlite(saveLoc, cohortDefinitions = NULL, 
-                                      sqliteLocation = file.path(saveLoc, "sqlite"))
+results <- runPlp(
+  plpData,
+  outcomeId = 3,
+  analysisId = 1,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  executeSettings = createExecuteSettings(
+    runSplitData = TRUE,
+    runPreprocessData = FALSE,
+    runModelDevelopment = TRUE,
+    runCovariateSummary = FALSE
+  ),
+  saveDirectory = saveLoc
+)
+databaseFile <- insertResultsToSqlite(
+  saveLoc,
+  cohortDefinitions = NULL,
+  sqliteLocation = file.path(saveLoc, "sqlite")
+)
 # check there is some data in the database
-library(DatabaseConnector)
-connectionDetails <- createConnectionDetails(
+connectionDetails <- DatabaseConnector::createConnectionDetails(
   dbms = "sqlite",
-  server = databaseFile)
-conn <- connect(connectionDetails)
+  server = databaseFile
+)
+conn <- DatabaseConnector::connect(connectionDetails)
 # All tables should be created
-getTableNames(conn, databaseSchema = "main")
+DatabaseConnector::getTableNames(conn, databaseSchema = "main")
 # There is data in the tables
-querySql(conn, "SELECT * FROM main.model_designs limit 10")
+DatabaseConnector::querySql(conn, "SELECT * FROM main.model_designs limit 10")
+DatabaseConnector::disconnect(conn)
 # clean up
 unlink(saveLoc, recursive = TRUE)
 }

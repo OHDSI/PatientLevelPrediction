@@ -96,11 +96,47 @@ createSimulationProfile <- function(plpData, outcomeModels = NULL) {
     outcomeModels = outcomeModels,
     outcomeModelPlpModels = outcomeModelPlpModels,
     metaData = plpData$metaData,
-    covariateRef = plpData$covariateData$covariateRef %>% dplyr::collect()
+    covariateRef = plpData$covariateData$covariateRef %>% dplyr::collect(),
+    analysisRef = plpData$covariateData$analysisRef %>% dplyr::collect()
   )
   class(result) <- "plpDataSimulationProfile"
   validateSimulationOutcomeModels(result)
   return(result)
+}
+
+# The analysisRef of simulated data. Feature engineering reads isBinary and
+# missingMeansZero from it, for example to find the continuous covariates a
+# normalizer scales, so it needs the columns FeatureExtraction writes. A profile
+# made by createSimulationProfile() keeps the analysisRef of its data. Older
+# profiles, such as the one shipped with the package, only have the
+# covariateRef, so the analyses are rebuilt from it: an analysis with a
+# continuous covariate is not binary and, like FeatureExtraction's age, a
+# missing value means zero.
+simulationAnalysisRef <- function(plpDataSimulationProfile) {
+  analysisIds <- sort(unique(plpDataSimulationProfile$covariateRef$analysisId))
+  analysisRef <- plpDataSimulationProfile$analysisRef
+  if (!is.null(analysisRef) && "isBinary" %in% colnames(analysisRef) &&
+    all(analysisIds %in% analysisRef$analysisId)) {
+    analysisRef <- as.data.frame(analysisRef)
+    if (!"missingMeansZero" %in% colnames(analysisRef)) {
+      analysisRef$missingMeansZero <- NA_character_
+    }
+    return(analysisRef)
+  }
+  continuousIds <- plpDataSimulationProfile$covariateInfo$continuousCovariates$covariateId
+  continuousAnalysisIds <- plpDataSimulationProfile$covariateRef$analysisId[
+    plpDataSimulationProfile$covariateRef$covariateId %in% continuousIds
+  ]
+  isBinary <- !analysisIds %in% continuousAnalysisIds
+  data.frame(
+    analysisId = as.numeric(analysisIds),
+    analysisName = rep(NA_character_, length(analysisIds)),
+    domainId = rep(NA_character_, length(analysisIds)),
+    startDay = rep(NA_real_, length(analysisIds)),
+    endDay = rep(NA_real_, length(analysisIds)),
+    isBinary = ifelse(isBinary, "Y", "N"),
+    missingMeansZero = ifelse(isBinary, NA_character_, "Y")
+  )
 }
 
 normalizeSimulationOutcomeModels <- function(outcomeModels, numberOfOutcomeIds) {
@@ -345,19 +381,12 @@ simulatePlpData <- function(plpDataSimulationProfile, n = 10000, seed = NULL) {
   covariateIds <- as.numeric(names(covariatePrevalence))
   covariateId <- rep(covariateIds, personsPerCov)
 
-  covariateValue <- rep(1, length(covariateId))
-  covariateData <- Andromeda::andromeda(
-    covariates = data.frame(
-      rowId = rowId,
-      covariateId = covariateId,
-      covariateValue = covariateValue
-    ),
-    covariateRef = plpDataSimulationProfile$covariateRef,
-    analysisRef = data.frame(analysisId = 1)
+  # all covariates are built in R and written to Andromeda once
+  covariates <- data.frame(
+    rowId = rowId,
+    covariateId = covariateId,
+    covariateValue = rep(1, length(covariateId))
   )
-
-  class(covariateData) <- "CovariateData"
-  attr(class(covariateData), "package") <- "FeatureExtraction"
 
   continuousCovariates <- plpDataSimulationProfile$covariateInfo$continuousCovariates
   continuousCovSim <- do.call(rbind, lapply(seq_len(nrow(continuousCovariates)), function(i) {
@@ -371,9 +400,10 @@ simulatePlpData <- function(plpDataSimulationProfile, n = 10000, seed = NULL) {
       covariateValue = simValues
     )
   }))
-  covariateData$covariates <- covariateData$covariates %>%
-    dplyr::filter(!.data$covariateId %in% !!continuousCovariates$covariateId)
-  Andromeda::appendToTable(covariateData$covariates, continuousCovSim)
+  covariates <- rbind(
+    covariates[!covariates$covariateId %in% continuousCovariates$covariateId, ],
+    continuousCovSim
+  )
 
   writeLines("Generating cohorts")
   cohorts <- data.frame(rowId = 1:n, subjectId = 2e+10 + (1:n), targetId = 1)
@@ -381,17 +411,32 @@ simulatePlpData <- function(plpDataSimulationProfile, n = 10000, seed = NULL) {
   cohorts$daysFromObsStart <- sample(1:1000, n, replace = TRUE)
   cohorts$daysToCohortEnd <- sample(1:1000, n, replace = TRUE)
   cohorts$daysToObsEnd <- cohorts$daysToCohortEnd + sample(1:1000, n, replace = TRUE)
-  cohorts$ageYear <- covariateData$covariates %>%
-    dplyr::filter(.data$covariateId == 1002) %>%
-    dplyr::arrange(.data$rowId) %>%
-    dplyr::pull(.data$covariateValue)
-  cohorts$gender <- 8532 # female
-  cohorts$gender[sample((seq_len(nrow(cohorts))), nrow(cohorts) / 2)] <- 8507
+  ageRows <- covariates[covariates$covariateId == 1002, ]
+  cohorts$ageYear <- ageRows$covariateValue[order(ageRows$rowId)]
+  simulatedGender <- simulateGenderCovariates(covariatePrevalence, n = nrow(cohorts))
+  cohorts$gender <- simulatedGender$gender
+  if (!is.null(simulatedGender$covariates)) {
+    covariates <- rbind(
+      covariates[!covariates$covariateId %in% simulatedGender$covariateIds, ],
+      simulatedGender$covariates
+    )
+  }
+  rownames(covariates) <- NULL
+
+  outcomeIds <- plpDataSimulationProfile$metaData$databaseDetails$outcomeIds
+  # each outcome's draws get a seed drawn here, before any Andromeda work, so
+  # they do not depend on Andromeda's own random draws
+  outcomeSeeds <- sample.int(.Machine$integer.max, length(outcomeIds))
+  covariateData <- Andromeda::andromeda(
+    covariates = covariates,
+    covariateRef = plpDataSimulationProfile$covariateRef,
+    analysisRef = simulationAnalysisRef(plpDataSimulationProfile)
+  )
+  covariateData <- asCovariateData(covariateData)
 
   writeLines("Generating outcomes")
-  allOutcomes <- vector("list", length(plpDataSimulationProfile$metaData$databaseDetails$outcomeIds))
-  allSimulationTruth <- vector("list", length(plpDataSimulationProfile$metaData$databaseDetails$outcomeIds))
-  outcomeIds <- plpDataSimulationProfile$metaData$databaseDetails$outcomeIds
+  allOutcomes <- vector("list", length(outcomeIds))
+  allSimulationTruth <- vector("list", length(outcomeIds))
   timeMax <- max(plpDataSimulationProfile$timeMax)
   for (i in seq_along(outcomeIds)) {
     prediction <- predictSimulationOutcomeRisk(
@@ -399,12 +444,15 @@ simulatePlpData <- function(plpDataSimulationProfile, n = 10000, seed = NULL) {
       plpModel = plpDataSimulationProfile$outcomeModelPlpModels[[i]],
       cohorts = cohorts,
       covariateData = covariateData,
-      metaData = plpDataSimulationProfile$metaData
+      metaData = plpDataSimulationProfile$metaData,
+      covariatesDf = covariates
     )
-    outcomeCount <- stats::rbinom(nrow(prediction), size = 1, prob = prediction$value)
     daysToEvent <- rep(NA_integer_, nrow(prediction))
-    eventRows <- outcomeCount != 0
-    daysToEvent[eventRows] <- round(stats::runif(sum(eventRows), 0, timeMax))
+    withLocalSeed(outcomeSeeds[i], {
+      outcomeCount <- stats::rbinom(nrow(prediction), size = 1, prob = prediction$value)
+      eventRows <- outcomeCount != 0
+      daysToEvent[eventRows] <- round(stats::runif(sum(eventRows), 0, timeMax))
+    })
     linearPredictor <- rep(NA_real_, nrow(prediction))
     if ("rawValue" %in% colnames(prediction)) {
       linearPredictor <- prediction$rawValue
@@ -424,8 +472,6 @@ simulatePlpData <- function(plpDataSimulationProfile, n = 10000, seed = NULL) {
   allOutcomes <- dplyr::bind_rows(allOutcomes)
   simulationTruth <- dplyr::bind_rows(allSimulationTruth)
 
-  covariateData$coefficients <- NULL
-
   # Remove rownames else they will be copied to the ffdf objects:
   metaData <- list()
 
@@ -439,7 +485,7 @@ simulatePlpData <- function(plpDataSimulationProfile, n = 10000, seed = NULL) {
     cohortTable = NULL,
     cdmVersion = 5,
     targetId = 1,
-    outcomeIds = 3
+    outcomeIds = outcomeIds
   )
   metaData$restrictPlpDataSettings <- PatientLevelPrediction::createRestrictPlpDataSettings()
   metaData$covariateSettings <- FeatureExtraction::createCovariateSettings(
@@ -451,16 +497,16 @@ simulatePlpData <- function(plpDataSimulationProfile, n = 10000, seed = NULL) {
 
 
   attrition <- data.frame(
-    outcomeId = 3, description = "Simulated data",
+    outcomeId = outcomeIds, description = "Simulated data",
     targetCount = nrow(cohorts), uniquePeople = nrow(cohorts),
-    outcomes = nrow(outcomes)
+    outcomes = vapply(outcomeIds, function(id) sum(allOutcomes$outcomeId == id), numeric(1))
   )
   attr(cohorts, "metaData") <- list(
     targetId = 1,
     attrition = attrition
   )
 
-  attr(allOutcomes, "metaData") <- data.frame(outcomeIds = 3)
+  attr(allOutcomes, "metaData") <- data.frame(outcomeIds = outcomeIds)
 
   attr(covariateData, "metaData") <- list(populationSize = n, cohortId = 1)
 
@@ -477,7 +523,45 @@ simulatePlpData <- function(plpDataSimulationProfile, n = 10000, seed = NULL) {
   return(result)
 }
 
-predictSimulationOutcomeRisk <- function(outcomeModel, plpModel, cohorts, covariateData, metaData) {
+simulateGenderCovariates <- function(covariatePrevalence, n) {
+  genderConceptIds <- c(8532, 8507) # female, male
+  covariateIds <- genderConceptIds * 1000 + 1 # FeatureExtraction's gender covariate ids
+  prevalence <- as.numeric(covariatePrevalence[as.character(covariateIds)])
+  hasCovariate <- !is.na(prevalence)
+
+  # A profile with only one of the two covariates implies the other as its complement.
+  maleShare <- 0.5
+  if (all(hasCovariate)) {
+    maleShare <- prevalence[2] / sum(prevalence)
+  } else if (hasCovariate[2]) {
+    maleShare <- prevalence[2]
+  } else if (hasCovariate[1]) {
+    maleShare <- 1 - prevalence[1]
+  }
+  if (!is.finite(maleShare)) {
+    maleShare <- 0.5
+  }
+  maleShare <- min(max(maleShare, 0), 1)
+
+  gender <- rep(genderConceptIds[1], n)
+  gender[sample(seq_len(n), n * maleShare)] <- genderConceptIds[2]
+
+  if (!any(hasCovariate)) {
+    return(list(gender = gender))
+  }
+  rowHasCovariate <- hasCovariate[match(gender, genderConceptIds)]
+  return(list(
+    gender = gender,
+    covariateIds = covariateIds[hasCovariate],
+    covariates = data.frame(
+      rowId = seq_len(n)[rowHasCovariate],
+      covariateId = covariateIds[match(gender[rowHasCovariate], genderConceptIds)],
+      covariateValue = 1
+    )
+  ))
+}
+
+predictSimulationOutcomeRisk <- function(outcomeModel, plpModel, cohorts, covariateData, metaData, covariatesDf = NULL) {
   if (!is.null(plpModel)) {
     plpData <- list(
       cohorts = cohorts,
@@ -491,6 +575,44 @@ predictSimulationOutcomeRisk <- function(outcomeModel, plpModel, cohorts, covari
       plpData = plpData,
       population = cohorts
     ))
+  }
+
+  if (!is.null(covariatesDf)) {
+    covNames <- names(outcomeModel)
+    betas <- as.numeric(outcomeModel)
+    isIntercept <- covNames %in% "(Intercept)"
+    intercept <- betas[isIntercept]
+    if (length(intercept) == 0L) intercept <- 0
+    nonIntIds <- covNames[!isIntercept]
+    nonIntBetas <- betas[!isIntercept]
+    nz <- nonIntBetas != 0
+    prediction <- cohorts
+    if (any(nz)) {
+      nzIds <- suppressWarnings(as.numeric(nonIntIds[nz]))
+      nzBetas <- nonIntBetas[nz]
+      vals <- numeric(nrow(prediction))
+      if (nrow(covariatesDf) > 0L) {
+        cIdx <- matchIds(covariatesDf$covariateId, nzIds)
+        matched <- !is.na(cIdx)
+        if (any(matched)) {
+          prodVals <- covariatesDf$covariateValue[matched] * nzBetas[cIdx[matched]]
+          prodVals[is.na(prodVals)] <- 0
+          rIdx <- matchIds(covariatesDf$rowId[matched], prediction$rowId)
+          valid <- !is.na(rIdx)
+          if (any(valid)) {
+            sums <- rowsum(prodVals[valid], rIdx[valid], reorder = FALSE)
+            vals[as.integer(rownames(sums))] <- as.numeric(sums)
+          }
+        }
+      }
+      prediction$rawValue <- vals + intercept[1L]
+    } else {
+      warning("Model had no non-zero coefficients so predicted same for all population...")
+      prediction$rawValue <- rep(0, nrow(prediction)) + intercept[1L]
+    }
+    prediction$value <- 1 / (1 + exp(0 - prediction$rawValue))
+    attr(prediction, "metaData")$modelType <- "binary"
+    return(prediction)
   }
 
   coefficients <- data.frame(
@@ -872,32 +994,35 @@ getBenchmarkObservableWindowEnd <- function(cohorts, riskWindowEnd = NULL) {
 }
 
 resampleBenchmarkCovariateData <- function(covariateData, rowMap, populationSize, cohortId) {
-  covariateData$benchmarkRowMap <- rowMap
-  on.exit(covariateData$benchmarkRowMap <- NULL, add = TRUE)
-
   if ("analysisRef" %in% names(covariateData)) {
     result <- Andromeda::andromeda(
-      covariateRef = covariateData$covariateRef,
-      analysisRef = covariateData$analysisRef
+      covariateRef = as.data.frame(dplyr::collect(covariateData$covariateRef)),
+      analysisRef = as.data.frame(dplyr::collect(covariateData$analysisRef))
     )
   } else {
-    covariateRef <- covariateData$covariateRef %>% dplyr::collect()
+    covariateRef <- as.data.frame(covariateData$covariateRef %>% dplyr::collect())
     result <- Andromeda::andromeda(
       covariateRef = covariateRef,
       analysisRef = data.frame(analysisId = unique(covariateRef$analysisId))
     )
   }
 
-  result$covariates <- covariateData$covariates %>%
-    dplyr::inner_join(covariateData$benchmarkRowMap, by = c("rowId" = "sourceRowId")) %>%
-    dplyr::transmute(
-      rowId = .data$newRowId,
-      covariateId = .data$covariateId,
-      covariateValue = .data$covariateValue
-    )
+  withTempAndromedaTable(
+    covariateData,
+    "bmrmap",
+    rowMap,
+    function(rmapTbl) {
+      result$covariates <- covariateData$covariates %>%
+        dplyr::inner_join(rmapTbl, by = c("rowId" = "sourceRowId")) %>%
+        dplyr::transmute(
+          rowId = .data$newRowId,
+          covariateId = .data$covariateId,
+          covariateValue = .data$covariateValue
+        )
+    }
+  )
 
-  class(result) <- "CovariateData"
-  attr(class(result), "package") <- "FeatureExtraction"
+  result <- asCovariateData(result)
   metaData <- attr(covariateData, "metaData")
   if (is.null(metaData)) {
     metaData <- list()
@@ -948,18 +1073,23 @@ calculateBenchmarkTruthFromCoefficients <- function(covariateData, rowMap, coeff
 
   linearPredictor <- rep(as.numeric(intercept[1]), nrow(rowMap))
   if (length(covariateCoefficients) > 0) {
-    covariateData$benchmarkCoefficients <- data.frame(
+    coefDf <- data.frame(
       covariateId = as.numeric(names(covariateCoefficients)),
       beta = as.numeric(covariateCoefficients)
     )
-    on.exit(covariateData$benchmarkCoefficients <- NULL, add = TRUE)
-
-    rowContributions <- covariateData$covariates %>%
-      dplyr::inner_join(covariateData$benchmarkCoefficients, by = "covariateId") %>%
-      dplyr::mutate(contribution = .data$covariateValue * .data$beta) %>%
-      dplyr::group_by(.data$rowId) %>%
-      dplyr::summarise(contribution = sum(.data$contribution, na.rm = TRUE)) %>%
-      dplyr::collect()
+    rowContributions <- withTempAndromedaTable(
+      covariateData,
+      "bmcoef",
+      coefDf,
+      function(coefTbl) {
+        covariateData$covariates %>%
+          dplyr::inner_join(coefTbl, by = "covariateId") %>%
+          dplyr::mutate(contribution = .data$covariateValue * .data$beta) %>%
+          dplyr::group_by(.data$rowId) %>%
+          dplyr::summarise(contribution = sum(.data$contribution, na.rm = TRUE)) %>%
+          dplyr::collect()
+      }
+    )
     if (nrow(rowContributions) > 0) {
       linearPredictor[rowContributions$rowId] <- linearPredictor[rowContributions$rowId] + rowContributions$contribution
     }

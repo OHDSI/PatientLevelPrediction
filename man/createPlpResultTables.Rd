@@ -8,7 +8,7 @@ createPlpResultTables(
   connectionDetails,
   targetDialect = "postgresql",
   resultSchema,
-  deleteTables = TRUE,
+  deleteTables = FALSE,
   createTables = TRUE,
   tablePrefix = "",
   tempEmulationSchema = getOption("sqlRenderTempEmulationSchema"),
@@ -22,7 +22,10 @@ createPlpResultTables(
 
 \item{resultSchema}{The name of the database schema that the result tables will be created.}
 
-\item{deleteTables}{If true any existing tables matching the PatientLevelPrediction result tables names will be deleted}
+\item{deleteTables}{If TRUE, existing PatientLevelPrediction result tables (and the
+migration tables) in the schema are deleted first, with all
+their results. FALSE by default, so results are never removed
+unless asked for.}
 
 \item{createTables}{If true the PatientLevelPrediction result tables will be created}
 
@@ -42,23 +45,26 @@ This function executes a large set of SQL statements to create tables that can s
 This function can be used to create (or delete) PatientLevelPrediction result tables
 }
 \examples{
-\dontshow{if (rlang::is_installed("RSQLite")) withAutoprint(\{ # examplesIf}
-# create a sqlite database with the PatientLevelPrediction result tables
-connectionDetails <- DatabaseConnector::createConnectionDetails(
-  dbms = "sqlite",
-  server = file.path(tempdir(), "test.sqlite"))
-createPlpResultTables(connectionDetails = connectionDetails,
-                      targetDialect = "sqlite",
-                      resultSchema = "main",
-                      tablePrefix = "plp_")
-# delete the tables
-createPlpResultTables(connectionDetails = connectionDetails,
-                      targetDialect = "sqlite",
-                      resultSchema = "main",
-                      deleteTables = TRUE,
-                      createTables = FALSE,
-                      tablePrefix = "plp_")
-# clean up the database file
-unlink(file.path(tempdir(), "test.sqlite"))
-\dontshow{\}) # examplesIf}
+\donttest{
+if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager")) {
+  # create a sqlite database with the PatientLevelPrediction result tables
+  dbFile <- tempfile(fileext = ".sqlite")
+  connectionDetails <- DatabaseConnector::createConnectionDetails(
+    dbms = "sqlite",
+    server = dbFile)
+  createPlpResultTables(connectionDetails = connectionDetails,
+                        targetDialect = "sqlite",
+                        resultSchema = "main",
+                        tablePrefix = "plp_")
+  # delete the tables
+  createPlpResultTables(connectionDetails = connectionDetails,
+                        targetDialect = "sqlite",
+                        resultSchema = "main",
+                        deleteTables = TRUE,
+                        createTables = FALSE,
+                        tablePrefix = "plp_")
+  # clean up the database file
+  unlink(dbFile)
+}
+}
 }

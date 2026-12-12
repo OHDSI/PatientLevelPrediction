@@ -76,7 +76,8 @@ createTempModelLoc <- function() {
 #' join two lists
 #'
 #' @details
-#' This function joins two lists
+#' This function joins two lists. Names stay with their elements; an unnamed
+#' list contributes empty names.
 #' @param a   A list
 #' @param b   Another list
 #' @return the joined list
@@ -90,14 +91,17 @@ listAppend <- function(a, b) {
   size <- length(a) + length(b)
   x <- list()
   length(x) <- size
-  for (i in 1:size) {
+  for (i in seq_len(size)) {
     if (i <= length(a)) {
       x[[i]] <- a[[i]]
     } else {
       x[[i]] <- b[[i - length(a)]]
     }
   }
-  names(x) <- c(names(a), names(b))
+  # an unnamed list contributes empty names, so the names stay with their elements
+  if (!is.null(names(a)) || !is.null(names(b))) {
+    names(x) <- c(names(a) %||% rep("", length(a)), names(b) %||% rep("", length(b)))
+  }
   return(x)
 }
 
@@ -198,8 +202,9 @@ setPythonEnvironment <- function(envname = "PLP", envtype = NULL) {
     reticulate::use_condaenv(envname)
     return(paste0("Using conda environment ", envname))
   } else {
+    # virtualenv_list() gives the names; conda_list() a table with a name column
     pEnvironments <- reticulate::virtualenv_list()
-    if (!envname %in% pEnvironments$name) {
+    if (!envname %in% pEnvironments) {
       return(paste0("Python environment ", envname, " not found.  Please set up using configurePython()"))
     }
     reticulate::use_virtualenv(envname)
@@ -375,7 +380,120 @@ cut2 <- function(x, g, m = 150, digits = 3) {
 }
 
 
-functionExists <- function(name, envir = parent.frame()) {
-  is.character(name) && length(name) == 1L && name != "file" &&
-    exists(name, envir = envir, mode = "function", inherits = TRUE)
+# Kaplan-Meier cumulative incidence and its confidence limits at a timepoint.
+# NA when follow-up ends before the timepoint and survival has not reached zero.
+kmIncidenceAtTimepoint <- function(time, event, timepoint) {
+  km <- tryCatch(
+    {
+      summary(
+        survival::survfit(survival::Surv(time, event) ~ 1),
+        times = timepoint,
+        extend = TRUE
+      )
+    },
+    error = function(e) {
+      ParallelLogger::logError(e)
+      return(NULL)
+    }
+  )
+  if (is.null(km) || length(km$surv) != 1 ||
+    (max(time, na.rm = TRUE) < timepoint && km$surv > 0)) {
+    return(list(incidence = NA_real_, lower = NA_real_, upper = NA_real_))
+  }
+  return(list(incidence = 1 - km$surv, lower = 1 - km$upper, upper = 1 - km$lower))
+}
+
+# Finds the function a model stores for one of its hooks (fitFunction,
+# prepareData, train, predict, variableImportance, saveType, or the function of
+# a feature engineering step). A hook can be:
+# - a function;
+# - the name of a function, looked up from this package's namespace, so the
+#   package's own functions are found, and then on the search path;
+# - "pkg::fn", an exported function of an installed package, which is loaded
+#   if needed but not attached (or "pkg:::fn" for an internal one).
+# Every hook is resolved here, so a model behaves the same in fitting,
+# prediction, saving, loading and feature importance.
+resolveHook <- function(hook, hookName) {
+  if (is.function(hook)) {
+    return(hook)
+  }
+  if (!is.character(hook) || length(hook) != 1L || is.na(hook) || !nzchar(hook)) {
+    stop("The ", hookName, " hook must be a function or the name of one", call. = FALSE)
+  }
+  if (grepl("::", hook, fixed = TRUE)) {
+    internal <- grepl(":::", hook, fixed = TRUE)
+    parts <- strsplit(hook, if (internal) ":::" else "::", fixed = TRUE)[[1]]
+    if (length(parts) != 2L || !all(nzchar(parts))) {
+      stop("The ", hookName, " hook '", hook, "' is not of the form pkg::function", call. = FALSE)
+    }
+    if (!requireNamespace(parts[1], quietly = TRUE)) {
+      stop(
+        "The ", hookName, " hook '", hook, "' needs the package ", parts[1],
+        ", which is not installed",
+        call. = FALSE
+      )
+    }
+    fun <- if (internal) {
+      get0(parts[2], envir = asNamespace(parts[1]), inherits = FALSE)
+    } else if (parts[2] %in% getNamespaceExports(parts[1])) {
+      getExportedValue(parts[1], parts[2])
+    }
+  } else {
+    fun <- get0(hook, envir = asNamespace("PatientLevelPrediction"), mode = "function", inherits = TRUE)
+  }
+  if (!is.function(fun)) {
+    stop("Could not find the function '", hook, "' given as the ", hookName, " hook", call. = FALSE)
+  }
+  fun
+}
+
+# saveType values that are not save handlers: the model is a folder of files.
+# "file" is current; "xgboost" and "lightgbm" come from models saved by 6.5.0
+# and earlier.
+modelFolderSaveTypes <- c("file", "xgboost", "lightgbm")
+
+# The save handler a saveType names, a list with save(model, path) and
+# load(path) and optionally the fileName (default "model.json") it writes in the
+# model folder; NULL when the saveType means the model is a folder of files.
+saveHandler <- function(saveType) {
+  if (is.null(saveType) || (is.character(saveType) && saveType %in% modelFolderSaveTypes)) {
+    return(NULL)
+  }
+  handler <- resolveHook(saveType, "saveType")()
+  if (!is.function(handler$save) || !is.function(handler$load)) {
+    stop("The saveType hook must return a list with save and load functions", call. = FALSE)
+  }
+  if (is.null(handler$fileName)) {
+    handler$fileName <- "model.json"
+  }
+  # saved models are shared, so the handler writes only inside the model folder
+  if (!is.character(handler$fileName) || length(handler$fileName) != 1L ||
+    !nzchar(handler$fileName) || basename(handler$fileName) != handler$fileName ||
+    handler$fileName %in% c(".", "..")) {
+    stop("The fileName of a save handler must be a plain file or folder name", call. = FALSE)
+  }
+  handler
+}
+
+# Evaluates expr with the random stream set to seed, and gives the caller's
+# stream back as it was, so that draws made under a seed do not depend on what
+# else used the stream (such as Andromeda's names for temporary tables). Without
+# a seed, expr uses the global stream.
+withLocalSeed <- function(seed, expr) {
+  if (is.null(seed)) {
+    return(expr)
+  }
+  hadSeed <- exists(".Random.seed", envir = globalenv(), inherits = FALSE)
+  if (hadSeed) {
+    savedSeed <- get(".Random.seed", envir = globalenv(), inherits = FALSE)
+  }
+  on.exit({
+    if (hadSeed) {
+      assign(".Random.seed", savedSeed, envir = globalenv())
+    } else if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
+      rm(".Random.seed", envir = globalenv())
+    }
+  }, add = TRUE)
+  set.seed(seed)
+  expr
 }

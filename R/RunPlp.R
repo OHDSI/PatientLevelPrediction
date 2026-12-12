@@ -80,12 +80,24 @@
 #' @examples
 #' \donttest{ \dontshow{ # takes too long }
 #' # simulate some data
-#' data('simulationProfile')
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' # develop a model with the default settings
+#' data("simulationProfile")
+#' plpData <- simulatePlpData(simulationProfile, n = 250, seed = 42)
+#' # develop a model on simulated data
 #' saveLoc <- file.path(tempdir(), "runPlp")
-#' results <- runPlp(plpData = plpData, outcomeId = 3, analysisId = 1,
-#'                   saveDirectory = saveLoc) 
+#' results <- runPlp(
+#'   plpData = plpData,
+#'   outcomeId = 3,
+#'   analysisId = 1,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = TRUE
+#'   ),
+#'   saveDirectory = saveLoc
+#' )
 #' # to check the results you can view the log file at saveLoc/1/plpLog.txt
 #' # or view with shiny app using viewPlp(results)
 #' # clean up
@@ -133,6 +145,14 @@ runPlp <- function(
   logger <- do.call(createLog, logSettings)
   ParallelLogger::registerLogger(logger)
   on.exit(closeLog(logger))
+  # the copies of the data this run makes; none is part of the result
+  ownedData <- list()
+  own <- function(covariateData) {
+    if (!is.null(covariateData)) {
+      ownedData[[length(ownedData) + 1]] <<- covariateData
+    }
+  }
+  on.exit(closeAndromedas(ownedData), add = TRUE)
   
   #check inputs + print 
   settingsValid <- tryCatch(
@@ -218,6 +238,8 @@ runPlp <- function(
     if (is.null(data)) {
       stop("data NULL after splitting")
     }
+    own(data$Train$covariateData)
+    own(data$Test$covariateData)
     
     dataSummary(data)
   } 
@@ -239,6 +261,7 @@ runPlp <- function(
     if (is.null(data$Train)) {
       stop("train data NULL after sample")
     }
+    own(data$Train$covariateData)
     dataSummary(data)
   }
   
@@ -279,12 +302,14 @@ runPlp <- function(
     if (is.null(data$Train$covariateData)) {
       stop("train data NULL after preprocessing")
     }
+    own(data$Train$covariateData)
     dataSummary(data)
   }
   
   
   model <- NULL
   prediction <- NULL
+  predictionTest <- NULL
   performance <- NULL
   if (executeSettings$runModelDevelopment) {
     # fit model
@@ -299,6 +324,13 @@ runPlp <- function(
     ParallelLogger::logInfo(sprintf("Training %s model",
       settings$modelSettings$modelName %||% settings$modelSettings$name))  
 
+    # an interrupted hyperparameter search resumes from its checkpoint, which
+    # is kept until the result is saved (restored on exit, for a runPlp()
+    # inside another one)
+    outerCheckpointState <- mget(c("deferRemoval", "completed"), envir = .plpCheckpoint, ifnotfound = list(NULL))
+    on.exit(list2env(outerCheckpointState, envir = .plpCheckpoint), add = TRUE)
+    .plpCheckpoint$deferRemoval <- TRUE
+    .plpCheckpoint$completed <- NULL
     model <- tryCatch(
       {
         do.call(fitPlp, settings)
@@ -318,10 +350,12 @@ runPlp <- function(
       if ("Test" %in% names(data)) {
         predictionTest <- tryCatch(
           {
-            predictPlp(
-              plpModel = model, 
+            # the test split is this run's copy, so prediction can work on it
+            predictPlpData(
+              plpModel = model,
               plpData = data$Test,
-              population = data$Test$labels
+              population = data$Test$labels,
+              ownsData = TRUE
             )
           },
           error = function(e) {
@@ -330,9 +364,9 @@ runPlp <- function(
           }
         )
         
-        predictionTest$evaluationType <- "Test"
-        
+        # a failed test prediction is NULL, and stays NULL
         if (!is.null(predictionTest)) {
+          predictionTest$evaluationType <- "Test"
           prediction <- rbind(predictionTest, prediction[, colnames(prediction) != "index"])
         } 
         
@@ -359,13 +393,15 @@ runPlp <- function(
   if (executeSettings$runCovariateSummary) {
     
     if (!is.null(data$Test)) {
+      # oversampled train copies get new rowIds that can equal test rowIds
+      trainRowIds <- setdiff(data$Train$labels$rowId, data$Test$labels$rowId)
       strata <- data.frame(
         rowId = c(
-          data$Train$labels$rowId, 
+          trainRowIds, 
           data$Test$labels$rowId 
         ),
         strataName = c(
-          rep("Train", nrow(data$Train$labels)), 
+          rep("Train", length(trainRowIds)), 
           rep("Test", nrow(data$Test$labels))
         )
       )
@@ -396,7 +432,7 @@ runPlp <- function(
     covariateSummaryResult <- do.call(covariateSummary,   
       list(
         covariateData = plpData$covariateData,
-        cohort = population %>% dplyr::select("rowId"),
+        cohort = population %>% dplyr::select(-dplyr::any_of("outcomeCount")),
         labels = population %>% dplyr::select("rowId", "outcomeCount"), 
         strata = strata,
         variableImportance = variableImportance,
@@ -454,6 +490,18 @@ runPlp <- function(
   tryCatch(savePlpResult(results, file.path(analysisPath, "plpResult")),
     finally = ParallelLogger::logTrace("Done."))
   ParallelLogger::logInfo(paste0("plpResult saved to ..\\", analysisPath, "\\plpResult"))
+  # The saved search is removed only when the run is complete: a step that
+  # failed above was logged and left NULL, and a rerun to repeat it resumes
+  # the search instead of refitting every candidate
+  failedSteps <- c(
+    "model fit" = executeSettings$runModelDevelopment && isTRUE(model$noModel),
+    "test prediction" = executeSettings$runModelDevelopment && !isTRUE(model$noModel) &&
+      "Test" %in% names(data) && is.null(predictionTest),
+    "evaluation" = executeSettings$runModelDevelopment && !isTRUE(model$noModel) && is.null(performance)
+  )
+  if (executeSettings$runModelDevelopment) {
+    finishSearchCheckpoints(analysisPath, .plpCheckpoint$completed, names(failedSteps)[failedSteps])
+  }
   delta <- Sys.time() - start
   ParallelLogger::logInfo(paste0("runPlp time taken: ", signif(delta, 3), " ", attr(delta, "units")))
   return(results)

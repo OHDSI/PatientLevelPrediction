@@ -24,10 +24,22 @@ fitCyclopsModel <- function(
     analysisId,
     ...) {
   
-  # if hyperparameterSettings not NULL warn it is ignored
+  # Cyclops selects the penalty with its own cross-validation, so non-default
+  # hyperparameter settings have no effect; say which are ignored
   if (!is.null(hyperparameterSettings)) {
-    if (hyperparameterSettings$search != "grid" && hyperparameterSettings$tuningMetric$name != "AUC") {
-      warning("Non-default hyperparameterSettings are not supported for Cyclops models.")
+    ignored <- c(
+      search = !identical(hyperparameterSettings$search %||% "grid", "grid"),
+      tuningMetric = !identical(hyperparameterSettings$tuningMetric$name %||% "AUC", "AUC"),
+      validation = !identical(hyperparameterSettings$validation %||% "cv", "cv"),
+      selector = !is.null(hyperparameterSettings$selector),
+      foldWorkers = !identical(as.numeric(hyperparameterSettings$foldWorkers %||% 1), 1)
+    )
+    if (any(ignored)) {
+      warning(
+        "Cyclops models ignore these hyperparameterSettings: ",
+        paste(names(ignored)[ignored], collapse = ", "),
+        call. = FALSE
+      )
     }
   }
   
@@ -43,57 +55,77 @@ fitCyclopsModel <- function(
     stop('penalty = "auto" requires at least two training folds')
   }
 
-  trainData$covariateData$labels <- trainData$labels %>%
+  labelsFull <- dplyr::collect(trainData$labels) %>%
     dplyr::mutate(
-      y = sapply(.data$outcomeCount, function(x) min(1, x)),
+      y = pmin(1, .data$outcomeCount),
       time = .data$survivalTime
-    )
-  on.exit(trainData$covariateData$labels <- NULL, add = TRUE)
+    ) %>%
+    as.data.frame()
+  labelsDf <- labelsFull[, c("rowId", "y", "time"), drop = FALSE]
 
   covariates <- filterCovariateIds(param, trainData$covariateData)
 
+  # Transfer learning: the source model enters as one offset covariate holding
+  # each patient's source linear predictor, so the fitted coefficients are the
+  # target's changes to the source and only those are penalized.
+  transferMap <- NULL
+  transferBetasDf <- NULL
+  transferOffset <- FALSE
   if (!is.null(param$priorCoefs)) {
-    sourceCoefs <- param$priorCoefs %>%
-      dplyr::filter(abs(.data$betas) > 0 & .data$covariateIds != "(Intercept)")
-
-    newCovariates <- covariates %>%
-      dplyr::filter(.data$covariateId %in% !!sourceCoefs$covariateIds) %>%
-      dplyr::mutate(newCovariateId = .data$covariateId * -1) %>%
-      dplyr::select(-"covariateId") %>%
-      dplyr::rename(covariateId = .data$newCovariateId) %>%
-      dplyr::collect()
-
-    Andromeda::appendToTable(covariates, newCovariates)
+    covariateIds <- covariates %>%
+      dplyr::distinct(.data$covariateId) %>%
+      dplyr::pull()
+    transferMap <- createTransferMap(
+      priorCoefs = param$priorCoefs,
+      covariateIds = covariateIds,
+      includeCovariateIds = param$includeCovariateIds,
+      excludeCovariateIds = param$excludeCovariateIds
+    )
+    if (nrow(transferMap) > 0) {
+      matched <- match(normalizeTransferCovariateIds(covariateIds), transferMap$covariateIds)
+      present <- !is.na(matched)
+      if (any(present)) {
+        transferBetasDf <- data.frame(
+          covariateId = covariateIds[present],
+          beta = transferMap$betas[matched[present]]
+        )
+        transferOffset <- TRUE
+      }
+    }
   }
 
   start <- Sys.time()
 
-  cyclopsData <- Cyclops::convertToCyclopsData(
-    outcomes = trainData$covariateData$labels,
-    covariates = covariates,
-    addIntercept = settings$addIntercept,
-    modelType = modelTypeToCyclopsModelType(settings$cyclopsModelType),
-    checkRowIds = FALSE,
-    normalize = NULL,
-    quiet = TRUE
+  cyclopsData <- withTempAndromedaTables(
+    trainData$covariateData,
+    list(labels = labelsDf, betas = transferBetasDf),
+    function(tbls) {
+      fitCovariates <- covariates
+      if (transferOffset) {
+        offsetLazy <- computeTransferOffsetQuery(
+          covariates = covariates,
+          betasTbl = tbls$betas
+        )
+        fitCovariates <- dplyr::union_all(
+          covariates %>% dplyr::select("rowId", "covariateId", "covariateValue"),
+          offsetLazy
+        )
+      }
+      Cyclops::convertToCyclopsData(
+        outcomes = tbls$labels,
+        covariates = fitCovariates,
+        addIntercept = settings$addIntercept,
+        modelType = modelTypeToCyclopsModelType(settings$cyclopsModelType),
+        checkRowIds = FALSE,
+        normalize = NULL,
+        quiet = TRUE
+      )
+    }
   )
 
-  if (!is.null(param$priorCoefs)) {
-    fixedCoefficients <- c(
-      FALSE,
-      rep(TRUE, nrow(sourceCoefs)),
-      rep(FALSE, length(cyclopsData$coefficientNames) - (nrow(sourceCoefs) + 1))
-    )
-
-    startingCoefficients <- rep(0, length(fixedCoefficients))
-
-    # skip intercept index
-    startingCoefficients[2:(nrow(sourceCoefs) + 1)] <- sourceCoefs$betas
-  } else {
-    startingCoefficients <- NULL
-    fixedCoefficients <- NULL
+  if (transferOffset) {
+    useTransferOffset(cyclopsData)
   }
-
   if (settings$crossValidationInPrior) {
     param$priorParams$useCrossValidation <- max(trainData$folds$index) > 1
   }
@@ -128,7 +160,7 @@ fitCyclopsModel <- function(
       prior <- do.call(BrokenAdaptiveRidge::createBarPrior, param$priorParams)
       cvPrior <- prior
     } else {
-      prior <- do.call(eval(parse(text = settings$priorfunction)), param$priorParams)
+      prior <- do.call(resolveHook(settings$priorfunction, "priorfunction"), param$priorParams)
     }
   }
 
@@ -159,9 +191,7 @@ fitCyclopsModel <- function(
           cyclopsData = cyclopsData,
           prior = prior,
           control = control,
-          forceNewObject = isBar,
-          fixedCoefficients = fixedCoefficients,
-          startingCoefficients = startingCoefficients
+          forceNewObject = isBar
         )
       },
       finally = ParallelLogger::logInfo("Done.")
@@ -171,9 +201,7 @@ fitCyclopsModel <- function(
       trainData = trainData,
       cyclopsData = cyclopsData,
       modelSettings = modelSettings,
-      priorParams = param$priorParams,
-      fixedCoefficients = fixedCoefficients,
-      startingCoefficients = startingCoefficients
+      priorParams = param$priorParams
     )
     fit <- result$modelFit
     hyperParamSearch <- result$hyperParamSearch
@@ -183,7 +211,10 @@ fitCyclopsModel <- function(
     fit <- tryCatch(
       {
         ParallelLogger::logInfo("Running Cyclops with fixed varience")
-        Cyclops::fitCyclopsModel(cyclopsData, prior = prior)
+        Cyclops::fitCyclopsModel(
+          cyclopsData = cyclopsData,
+          prior = prior
+        )
       },
       finally = ParallelLogger::logInfo("Done.")
     )
@@ -195,16 +226,22 @@ fitCyclopsModel <- function(
     modelType = settings$cyclopsModelType,
     useCrossValidation = max(trainData$folds$index) > 1,
     cyclopsData = cyclopsData,
-    labels = trainData$covariateData$labels,
+    labels = labelsFull,
     folds = trainData$folds,
     modelSettings = modelSettings,
     covariateData  = trainData$covariateData,
     control = createCyclopsRefitControl(modelSettings),
-    cvPrior = cvPrior
+    cvPrior = cvPrior,
+    transferMap = transferMap
   )
 
-  if (!is.null(param$priorCoefs)) {
-    modelTrained$coefficients <- reparamTransferCoefs(modelTrained$coefficients)
+  # a failed fit has no coefficients to add the source to; it predicts the same
+  # for everyone, as a failed fit without transfer does
+  if (!is.null(param$priorCoefs) && identical(modelTrained$modelStatus, "OK")) {
+    modelTrained$coefficients <- reparamTransferCoefs(
+      inCoefs = modelTrained$coefficients,
+      transferMap = transferMap
+    )
   }
 
   # TODO get optimal lambda value
@@ -334,11 +371,15 @@ fitCyclopsModel <- function(
 #' @examples
 #' \donttest{ \dontshow{ # takes too long }
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 #' population <- createStudyPopulation(plpData, outcomeId = 3)
-#' data <- splitData(plpData, population)
-#' plpModel <- fitPlp(data$Train, modelSettings = setLassoLogisticRegression(seed = 42),
-#'                    analysisId = "test", analysisPath = NULL)
+#' data <- splitData(plpData, population, createDefaultSplitSetting(nfold = 2, splitSeed = 42))
+#' plpModel <- fitPlp(
+#'   data$Train,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   analysisId = "test",
+#'   analysisPath = NULL
+#' )
 #' prediction <- predictCyclops(plpModel, data$Test, data$Test$labels)
 #' # view prediction dataframe
 #' head(prediction)
@@ -361,20 +402,21 @@ predictCyclops <- function(plpModel, data, cohort) {
 
   if (predictionType == "survival") {
     if (!is.null(plpModel$model$baselineSurvival)) {
-      if (is.null(attr(cohort, "timepoint"))) {
-        timepoint <- attr(cohort, "metaData")$populationSettings$riskWindowEnd
-      } else {
-        timepoint <- attr(cohort, "timepoint")
-      }
-      bhind <- which.min(abs(plpModel$model$baselineSurvival$time - timepoint))
-      # 1- baseline survival(time)^ (exp(betas*values))
-      prediction$value <- 1 - plpModel$model$baselineSurvival$surv[bhind]^prediction$value
+      timepoint <- getSurvivalTimepoint(
+        attr(cohort, "metaData")$populationSettings,
+        attr(cohort, "timepoint")
+      )
+      baselineSurvival <- baselineSurvivalAt(plpModel$model$baselineSurvival, timepoint)
+      # Models saved before the offset was stored have no value to apply here.
+      offset <- plpModel$model$baselineSurvival$offset %||% 0
+      # 1- baseline survival(time)^ (exp(betas*values - offset))
+      prediction$value <- 1 - baselineSurvival^(prediction$value * exp(-offset))
 
 
       metaData <- list()
-      metaData$baselineSurvivalTimepoint <- plpModel$model$baselineSurvival$time[bhind]
-      metaData$baselineSurvival <- plpModel$model$baselineSurvival$surv[bhind]
-      metaData$offset <- 0
+      metaData$baselineSurvivalTimepoint <- timepoint
+      metaData$baselineSurvival <- baselineSurvival
+      metaData$offset <- offset
 
       attr(prediction, "metaData") <- metaData
     }
@@ -402,17 +444,20 @@ predictCyclopsType <- function(coefficients, population, covariateData, modelTyp
   )
   coefficients <- coefficients[coefficients$beta != 0, ]
   if (sum(coefficients$beta != 0) > 0) {
-    covariateData$coefficients <- coefficients
-    on.exit(covariateData$coefficients <- NULL, add = TRUE)
-
-    prediction <- covariateData$covariates %>%
-      dplyr::inner_join(covariateData$coefficients, by = "covariateId") %>%
-      dplyr::mutate(values = .data$covariateValue * .data$beta) %>%
-      dplyr::group_by(.data$rowId) %>%
-      dplyr::summarise(value = sum(.data$values, na.rm = TRUE)) %>%
-      dplyr::select("rowId", "value")
-
-    prediction <- as.data.frame(prediction)
+    prediction <- withTempAndromedaTable(
+      covariateData,
+      "coef",
+      coefficients,
+      function(coefTbl) {
+        covariateData$covariates %>%
+          dplyr::inner_join(coefTbl, by = "covariateId") %>%
+          dplyr::mutate(values = .data$covariateValue * .data$beta) %>%
+          dplyr::group_by(.data$rowId) %>%
+          dplyr::summarise(value = sum(.data$values, na.rm = TRUE)) %>%
+          dplyr::select("rowId", "value") %>%
+          as.data.frame()
+      }
+    )
     prediction <- merge(population, prediction, by = "rowId", all.x = TRUE, fill = 0)
     prediction$value[is.na(prediction$value)] <- 0
     prediction$rawValue <- prediction$value + intercept
@@ -440,9 +485,16 @@ predictCyclopsType <- function(coefficients, population, covariateData, modelTyp
 }
 
 
+getCyclopsCoefficientNames <- function(cyclopsData) {
+  # Read native IDs because formatted coefficient names can round large IDs together.
+  coefficientNames <- as.character(Cyclops::getCovariateIds(cyclopsData))
+  coefficientNames[coefficientNames == "0"] <- "(Intercept)"
+  return(coefficientNames)
+}
+
 createCyclopsModel <- function(fit, modelType, useCrossValidation, cyclopsData, labels, folds,
                                modelSettings, covariateData = NULL, control = NULL,
-                               cvPrior = NULL) {
+                               cvPrior = NULL, transferMap = NULL) {
   if (is.character(fit)) {
     coefficients <- c(0)
     names(coefficients) <- ""
@@ -460,6 +512,9 @@ createCyclopsModel <- function(fit, modelType, useCrossValidation, cyclopsData, 
   } else {
     status <- "OK"
     coefficients <- stats::coef(fit) # not sure this is stats??
+    if (!is.null(transferMap)) {
+      names(coefficients) <- getCyclopsCoefficientNames(cyclopsData)
+    }
     ParallelLogger::logInfo(paste("GLM fit status: ", status))
   }
 
@@ -479,7 +534,10 @@ createCyclopsModel <- function(fit, modelType, useCrossValidation, cyclopsData, 
   if (modelType == "cox" || modelType == "survival") {
     baselineSurvival <- tryCatch(
       {
-        survival::survfit(fit, type = "aalen")
+        curve <- survival::survfit(fit, type = "aalen")
+        # Cyclops returns survival at the mean linear predictor, so risks need exp(xBeta - offset).
+        curve$offset <- Cyclops::meanLinearPredictor(fit)
+        curve
       },
       error = function(e) {
         ParallelLogger::logInfo(e)
@@ -510,6 +568,8 @@ createCyclopsModel <- function(fit, modelType, useCrossValidation, cyclopsData, 
       covariateData = covariateData,
       modelType = modelType,
       control = control,
+      transferMap = transferMap,
+      # the offset is part of the data, so refits on the same object keep it
       forceNewObject = identical(
         modelSettings$settings$priorfunction,
         "BrokenAdaptiveRidge::createBarPrior"
@@ -548,7 +608,7 @@ createCyclopsCvPrior <- function(modelSettings, fit, cyclopsData) {
   if (identical(priorFunction, "Cyclops::createPrior")) {
     priorParams$variance <- fit$variance
     priorParams$useCrossValidation <- FALSE
-    return(do.call(eval(parse(text = priorFunction)), priorParams))
+    return(do.call(resolveHook(priorFunction, "priorfunction"), priorParams))
   }
 
   cvVariance <- getFittedPriorVariance(fit)
@@ -684,9 +744,7 @@ doCyclopsCvPenalty <- function(
     trainData,
     cyclopsData,
     modelSettings,
-    priorParams,
-    fixedCoefficients = NULL,
-    startingCoefficients = NULL) {
+    priorParams) {
   penalties <- createBarPenaltyGrid(
     labels = trainData$labels,
     penaltyRatio = modelSettings$settings$penaltyRatio,
@@ -695,7 +753,11 @@ doCyclopsCvPenalty <- function(
   control <- createCyclopsRefitControl(modelSettings)
 
   ParallelLogger::logInfo("Performing hyperparameter tuning to determine best BAR penalty")
-  labels <- merge(trainData$covariateData$labels, trainData$folds, by = "rowId")
+  barLabels <- as.data.frame(dplyr::collect(trainData$labels))
+  if (!("y" %in% colnames(barLabels))) {
+    barLabels$y <- pmin(1, barLabels$outcomeCount)
+  }
+  labels <- merge(barLabels, trainData$folds, by = "rowId")
   cvByFold <- lapply(seq_len(max(labels$index)), function(i) {
     holdOut <- labels$index == i
     weights <- rep(1.0, Cyclops::getNumberOfRows(cyclopsData))
@@ -717,9 +779,7 @@ doCyclopsCvPenalty <- function(
         control = control,
         weights = weights,
         # BAR fixes eliminated coefficients at zero; do not carry that state to another fit.
-        forceNewObject = TRUE,
-        fixedCoefficients = fixedCoefficients,
-        startingCoefficients = startingCoefficients
+        forceNewObject = TRUE
       ))
       coefficients <- stats::coef(subsetFit)
 
@@ -783,9 +843,7 @@ doCyclopsCvPenalty <- function(
         prior = prior,
         control = control,
         weights = rep(1.0, Cyclops::getNumberOfRows(cyclopsData)),
-        forceNewObject = TRUE,
-        fixedCoefficients = fixedCoefficients,
-        startingCoefficients = startingCoefficients
+        forceNewObject = TRUE
       )
     },
     finally = ParallelLogger::logInfo("Done.")
@@ -818,9 +876,10 @@ getCV <- function(
     covariateData = NULL,
     modelType = "logistic",
     control = NULL,
-    forceNewObject = FALSE
+    forceNewObject = FALSE,
+    transferMap = NULL
 ) {
-  # add the index to the labels
+  # merge sorts by rowId, matching Cyclops' ordering of logistic outcomes.
   labels <- merge(labels, folds, by = "rowId")
 
   result <- lapply(1:max(labels$index), function(i) {
@@ -834,11 +893,17 @@ getCV <- function(
       forceNewObject = forceNewObject
     ))
     coefficients <- stats::coef(subset_fit)
+    if (!is.null(transferMap)) {
+      names(coefficients) <- getCyclopsCoefficientNames(cyclopsData)
+    }
     coefDf <- data.frame(
       betas = as.numeric(coefficients),
       covariateIds = names(coefficients),
       stringsAsFactors = FALSE
     )
+    if (!is.null(transferMap)) {
+      coefDf <- reparamTransferCoefs(inCoefs = coefDf, transferMap = transferMap)
+    }
     if (!is.null(covariateData)) {
       predAll <- predictCyclopsType(
         coefficients = coefDf,
@@ -846,8 +911,9 @@ getCV <- function(
         covariateData = covariateData,
         modelType = modelType
       )
-      probsAll <- predAll$value
-      rawValueAll <- predAll$rawValue
+      rowOrder <- match(labels$rowId, predAll$rowId)
+      probsAll <- predAll$value[rowOrder]
+      rawValueAll <- predAll$rawValue[rowOrder]
     } else {
       probsAll <- stats::predict(subset_fit)
       probsAllClipped <- pmin(pmax(probsAll, 1e-15), 1 - 1e-15)
@@ -866,7 +932,7 @@ getCV <- function(
       predCV = predCV,
       log_likelihood = subset_fit$log_likelihood,
       log_prior = subset_fit$log_prior,
-      coef = stats::coef(subset_fit)
+      coef = coefficients
     ))
   })
 
@@ -916,18 +982,110 @@ filterCovariateIds <- function(param, covariateData) {
   return(covariates)
 }
 
-reparamTransferCoefs <- function(inCoefs) {
-  transferCoefs <- inCoefs %>%
-    dplyr::filter(grepl("-", .data$covariateIds))
+normalizeTransferCovariateIds <- function(ids) {
+  missing <- is.na(ids)
+  if (is.numeric(ids) && !inherits(ids, "integer64")) {
+    ids <- format(ids, scientific = FALSE, trim = TRUE, digits = 22)
+  } else {
+    ids <- as.character(ids)
+  }
+  values <- suppressWarnings(as.numeric(ids))
+  # Expand scientific notation only within the exact integer range of doubles.
+  # Keep larger integer strings intact so distinct IDs do not get rounded together.
+  exact <- is.finite(values) & abs(values) < 2^53
+  ids[exact] <- format(values[exact], scientific = FALSE, trim = TRUE, digits = 22)
+  if (any(is.finite(values) & !exact & !grepl("^[+]?[0-9]+$", ids))) {
+    stop("Supply covariate IDs at or above 2^53 as full integer strings")
+  }
+  ids <- sub("^[+]?0*(?=[0-9])", "", ids, perl = TRUE)
+  ids[missing] <- NA_character_
+  return(ids)
+}
 
-  transferCoefs$covariateIds <- substring(transferCoefs$covariateIds, 2)
+createTransferMap <- function(priorCoefs, covariateIds,
+                              includeCovariateIds = NULL, excludeCovariateIds = NULL) {
+  if (!is.data.frame(priorCoefs) ||
+      !all(c("betas", "covariateIds") %in% names(priorCoefs))) {
+    stop("priorCoefs must contain betas and covariateIds")
+  }
+  priorCoefs$covariateIds <- normalizeTransferCovariateIds(priorCoefs$covariateIds)
+  if (!is.numeric(priorCoefs$betas) || any(!is.finite(priorCoefs$betas)) ||
+      anyNA(priorCoefs$covariateIds) || anyDuplicated(priorCoefs$covariateIds)) {
+    stop("Source coefficients must have unique IDs and finite betas")
+  }
+  priorCoefs <- priorCoefs[priorCoefs$covariateIds != "(Intercept)", , drop = FALSE]
+  # Respect covariate selection before reporting missing source covariates.
+  if (length(includeCovariateIds) > 0) {
+    priorCoefs <- priorCoefs[
+      priorCoefs$covariateIds %in% normalizeTransferCovariateIds(includeCovariateIds), , drop = FALSE
+    ]
+  }
+  if (length(excludeCovariateIds) > 0) {
+    priorCoefs <- priorCoefs[
+      !priorCoefs$covariateIds %in% normalizeTransferCovariateIds(excludeCovariateIds), , drop = FALSE
+    ]
+  }
+  ids <- suppressWarnings(as.numeric(c(as.character(covariateIds), priorCoefs$covariateIds)))
+  if (any(!is.finite(ids) | ids <= 0 | ids != floor(ids))) {
+    stop("Transfer requires positive integer covariate IDs; negative IDs are reserved")
+  }
+  priorCoefs <- priorCoefs[priorCoefs$betas != 0, c("covariateIds", "betas"), drop = FALSE]
+  present <- priorCoefs$covariateIds %in% normalizeTransferCovariateIds(covariateIds)
+  if (any(!present)) {
+    ParallelLogger::logInfo(
+      "Source covariates absent from target training data: ", sum(!present),
+      ". Dropping their coefficients."
+    )
+    priorCoefs <- priorCoefs[present, , drop = FALSE]
+  }
+  rownames(priorCoefs) <- NULL
+  return(priorCoefs)
+}
 
-  originalCoefs <- inCoefs %>%
-    dplyr::filter(!grepl("-", .data$covariateIds))
+# Covariate ID of the transfer offset. Transfer requires positive covariate IDs
+# (createTransferMap()), so no real covariate has it; Cyclops reserves -1.
+transferOffsetCovariateId <- -1e9
 
-  coefs <- rbind(originalCoefs, transferCoefs)
-  coefs <- rowsum(coefs$betas, coefs$covariateIds)
-  coefs <- data.frame(betas = coefs, covariateIds = rownames(coefs), row.names = NULL)
+# Builds a lazy query computing each patient's source linear predictor,
+# sum(covariateValue * beta) over the source covariates in betasTbl, with
+# covariateId = as.integer(transferOffsetCovariateId) so DuckDB preserves
+# exact BIGINT/DOUBLE covariateId precision in dplyr::union_all().
+# Patients without source covariates get no entry, which Cyclops reads as 0.
+computeTransferOffsetQuery <- function(covariates, betasTbl) {
+  offsetId <- as.integer(transferOffsetCovariateId)
+  covariates %>%
+    dplyr::inner_join(betasTbl, by = "covariateId") %>%
+    dplyr::mutate(offsetValue = .data$covariateValue * .data$beta) %>%
+    dplyr::group_by(.data$rowId) %>%
+    dplyr::summarise(covariateValue = sum(.data$offsetValue, na.rm = TRUE)) %>%
+    dplyr::transmute(
+      rowId = .data$rowId,
+      covariateId = !!offsetId,
+      covariateValue = as.numeric(.data$covariateValue)
+    )
+}
 
+# Makes the transfer offset covariate Cyclops's offset, on the linear predictor
+# scale. Cyclops 3.7.1 loses the coefficient names when it removes the offset
+# from them, so they are rebuilt from the native covariate IDs, which no longer
+# include the offset.
+useTransferOffset <- function(cyclopsData) {
+  Cyclops::finalizeSqlCyclopsData(
+    cyclopsData,
+    useOffsetCovariate = transferOffsetCovariateId,
+    offsetAlreadyOnLogScale = TRUE
+  )
+  cyclopsData$coefficientNames <- getCyclopsCoefficientNames(cyclopsData)
+  invisible(cyclopsData)
+}
+
+# The coefficients of the transfer model, which were fitted as changes to the
+# source coefficients: the source coefficient plus the change for each covariate.
+reparamTransferCoefs <- function(inCoefs, transferMap) {
+  coefs <- inCoefs
+  coefs$covariateIds <- normalizeTransferCovariateIds(coefs$covariateIds)
+  coefs <- rbind(coefs, transferMap[, c("betas", "covariateIds"), drop = FALSE])
+  coefs <- rowsum(coefs$betas, group = coefs$covariateIds)
+  coefs <- data.frame(betas = coefs[, 1], covariateIds = rownames(coefs), row.names = NULL)
   return(coefs)
 }

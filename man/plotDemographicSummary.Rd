@@ -31,18 +31,29 @@ Plot the Observed vs. expected incidence, by age and gender
 }
 \details{
 Create a plot showing the Observed vs. expected incidence, by age and gender
+
+The shaded band around the expected line is the mean predicted risk plus or minus 1.96 standard
+deviations of the individual predicted risks in each group. It shows how much predicted risks vary
+within the group, and is not a confidence interval for the mean or for the observed incidence.
 #'
 }
 \examples{
-\dontshow{if (rlang::is_installed("ggplot2")) withAutoprint(\{ # examplesIf}
+\dontshow{if (rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")) withAutoprint(\{ # examplesIf}
 \donttest{
-data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-saveLoc <- file.path(tempdir(), "plotDemographicSummary")
-plpResult <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+set.seed(42)
+n <- 200
+value <- stats::runif(n)
+prediction <- data.frame(
+  rowId = seq_len(n),
+  value = value,
+  outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+  ageYear = sample(25:75, n, replace = TRUE),
+  gender = sample(c(8507, 8532), n, replace = TRUE),
+  evaluationType = "Test"
+)
+attr(prediction, "metaData") <- list(modelType = "binary")
+plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
 plotDemographicSummary(plpResult)
-# clean up 
-unlink(saveLoc, recursive = TRUE)
 }
 \dontshow{\}) # examplesIf}
 }

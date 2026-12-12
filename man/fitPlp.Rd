@@ -23,7 +23,10 @@ one of the \code{createModelSettings} functions}
 
 \item{analysisId}{The id of the analysis}
 
-\item{analysisPath}{The path of the analysis}
+\item{analysisPath}{The path of the analysis. For models that ask for it
+(\code{resumeSearch = TRUE} in their settings), or with \code{options(plp.resumeSearch = TRUE)}, the
+hyperparameter search is saved there after each candidate, so that an interrupted search resumes
+when it is run again with the same data and settings. \code{NULL} saves nothing.}
 }
 \value{
 An object of class \code{plpModel} containing:
@@ -46,17 +49,20 @@ The user can define the machine learning model to train
 \donttest{ \dontshow{ # takes too long }
 # simulate data
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-# create study population, split into train/test and preprocess with default settings
+plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
+# create study population and split into train/test
 population <- createStudyPopulation(plpData, outcomeId = 3)
-data <- splitData(plpData, population, createDefaultSplitSetting())
-data$Train$covariateData <- preprocessData(data$Train$covariateData)
+data <- splitData(plpData, population, createDefaultSplitSetting(nfold = 2, splitSeed = 42))
 saveLoc <- file.path(tempdir(), "fitPlp")
 # fit a lasso logistic regression model using the training data
-plpModel <- fitPlp(data$Train, modelSettings=setLassoLogisticRegression(seed=42),
-                   analysisId=1, analysisPath=saveLoc)
-# show evaluationSummary for model
-evaluatePlp(plpModel$prediction)$evaluationSummary
+plpModel <- fitPlp(
+  data$Train,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  analysisId = 1,
+  analysisPath = saveLoc
+)
+# show evaluationStatistics for model
+evaluatePlp(plpModel$prediction)$evaluationStatistics
 # clean up
 unlink(saveLoc, recursive = TRUE)
 }

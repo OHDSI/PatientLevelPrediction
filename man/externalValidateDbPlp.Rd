@@ -48,15 +48,23 @@ number of cdm_schemas input with the performance on the new data
 \dontshow{if (rlang::is_installed("Eunomia") && rlang::is_installed("curl") && curl::has_internet()) withAutoprint(\{ # examplesIf}
 \donttest{ \dontshow{ # takes too long }
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-# first fit a model on some data, default is a L1 logistic regression
-saveLoc <- file.path(tempdir(), "development")
-results <- runPlp(plpData, 
-                  outcomeId = 3,
-                  saveDirectory = saveLoc,
-                  populationSettings = 
-                   createStudyPopulationSettings(requireTimeAtRisk=FALSE)
-                  )
+plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
+# first fit a model on simulated data
+saveLoc <- file.path(tempdir(), "externalValidateDbPlp_dev")
+results <- runPlp(
+  plpData,
+  outcomeId = 3,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  populationSettings = createStudyPopulationSettings(requireTimeAtRisk = FALSE),
+  executeSettings = createExecuteSettings(
+    runSplitData = TRUE,
+    runPreprocessData = FALSE,
+    runModelDevelopment = TRUE,
+    runCovariateSummary = FALSE
+  ),
+  saveDirectory = saveLoc
+)
 connectionDetails <- Eunomia::getEunomiaConnectionDetails()
 Eunomia::createCohorts(connectionDetails)
 # now validate the model on Eunomia
@@ -70,9 +78,18 @@ validationDatabaseDetails <- createDatabaseDetails(
   outcomeTable = "cohort",
   targetId = 1, # users of celecoxib
   outcomeIds = 3, # GIbleed
-  cdmVersion = 5)
-path <- file.path(tempdir(), "validation")
-externalValidateDbPlp(results$model, validationDatabaseDetails, outputFolder = path)
+  cdmVersion = 5
+)
+path <- file.path(tempdir(), "externalValidateDbPlp_val")
+externalValidateDbPlp(
+  results$model,
+  validationDatabaseDetails,
+  settings = createValidationSettings(
+    recalibrate = "weakRecalibration",
+    runCovariateSummary = FALSE
+  ),
+  outputFolder = path
+)
 # clean up
 unlink(saveLoc, recursive = TRUE)
 unlink(path, recursive = TRUE)

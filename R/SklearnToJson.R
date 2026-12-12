@@ -105,55 +105,176 @@ sklearnFromJson <- function(path) {
 }
 
 serializeTree <- function(tree) {
+  py <- reticulate::import_builtins(convert = FALSE)
   serializedTree <- tree$`__getstate__`()
-  dtypes <- serializedTree["nodes"]$dtype
+  nodes <- serializedTree["nodes"]
+  dtypes <- nodes$dtype
+  fieldNames <- as.character(unlist(reticulate::py_to_r(dtypes$names)))
 
-  serializedTree["nodes"] <- serializedTree["nodes"]$tolist()
+  # Structured node arrays in scikit-learn >= 1.10 contain subarray fields
+  # (e.g. left_cat_bitset) whose elements stay numpy.ndarrays under nodes.tolist().
+  # Converting column-by-column yields plain JSON-serializable nested lists.
+  nodeColumns <- lapply(fieldNames, function(name) {
+    nodes[name]$tolist()
+  })
+  serializedTree["nodes"] <- py$list(py$map(py$list, do.call(py$zip, nodeColumns)))
+  serializedTree["nodes_names"] <- reticulate::r_to_py(fieldNames)
   serializedTree["values"] <- serializedTree["values"]$tolist()
+  if (reticulate::py_has_attr(tree, "_n_categories")) {
+    serializedTree["_n_categories"] <- tree$`_n_categories`$tolist()
+  }
 
   return(list(serializedTree, dtypes))
 }
 
+getSavedTreeNodeNames <- function(tree_dict) {
+  if (pythonDictHasKey(tree_dict, "nodes_names")) {
+    return(as.character(unlist(reticulate::py_to_r(tree_dict["nodes_names"]))))
+  }
+  nCols <- if (length(tree_dict["nodes"]) > 0L) {
+    length(tree_dict["nodes"][0])
+  } else if (pythonDictHasKey(tree_dict, "nodes_dtype")) {
+    length(tree_dict["nodes_dtype"])
+  } else {
+    7L
+  }
+  if (nCols == 7L) {
+    return(c(
+      "left_child", "right_child", "feature", "threshold",
+      "impurity", "n_node_samples", "weighted_n_node_samples"
+    ))
+  }
+  if (nCols == 8L) {
+    return(c(
+      "left_child", "right_child", "feature", "threshold",
+      "impurity", "n_node_samples", "weighted_n_node_samples",
+      "missing_go_to_left"
+    ))
+  }
+  if (nCols == 10L) {
+    return(c(
+      "left_child", "right_child", "feature", "threshold",
+      "left_cat_bitset", "impurity", "n_node_samples",
+      "weighted_n_node_samples", "missing_go_to_left", "split_kind"
+    ))
+  }
+  stop(
+    sprintf("Unsupported serialized sklearn tree node structure with %d columns.", nCols),
+    call. = FALSE
+  )
+}
+
 deSerializeTree <- function(tree_dict, nFeatures, nClasses, nOutputs) {
-  # TODO the below only works for tree_dict loaded from json, if not it
-  for (i in 0:(length(tree_dict["nodes"]) - 1)) {
-    reticulate::py_set_item(
-      tree_dict["nodes"], i,
-      reticulate::tuple(reticulate::py_to_r(tree_dict["nodes"][i]))
-    )
-  }
-
-  names <- list("left_child", "right_child", "feature", "threshold", "impurity", "n_node_samples", "weighted_n_node_samples")
-  if (length(tree_dict["nodes"][0]) == 8) {
-    # model used sklearn>=1.3 which added a parameter
-    names[[8]] <- "missing_go_to_left"
-  }
-
-  sklearn <- reticulate::import("sklearn")
+  py <- reticulate::import_builtins(convert = FALSE)
+  op <- reticulate::import("operator", convert = FALSE)
+  sklearn <- reticulate::import("sklearn", convert = FALSE)
   np <- reticulate::import("numpy", convert = FALSE)
+  treeMod <- sklearn$tree$`_tree`
 
-  tree_dict["nodes"] <- np$array(tree_dict["nodes"],
-    dtype = np$dtype(reticulate::dict(
-      names = names,
+  savedNames <- getSavedTreeNodeNames(tree_dict)
+  savedNodes <- tree_dict["nodes"]
+  nNodes <- as.integer(length(savedNodes))
+
+  if (reticulate::py_has_attr(treeMod, "NODE_DTYPE")) {
+    targetDtype <- treeMod$NODE_DTYPE
+  } else {
+    targetDtype <- np$dtype(py$dict(
+      names = as.list(savedNames),
       formats = tree_dict["nodes_dtype"]
     ))
-  )
-  tree_dict["values"] <- np$array(tree_dict["values"])
+  }
+  targetNames <- as.character(unlist(reticulate::py_to_r(targetDtype$names)))
 
-  Tree <- sklearn$tree$`_tree`$Tree(
-    nFeatures,
-    np$array(reticulate::tuple(nClasses),
-      dtype = np$intp
-    ),
-    nOutputs
+  nodeArray <- np$zeros(nNodes, dtype = targetDtype)
+  if (nNodes > 0L) {
+    for (name in targetNames) {
+      idx <- match(name, savedNames)
+      if (!is.na(idx)) {
+        colVals <- py$list(py$map(op$itemgetter(as.integer(idx - 1L)), savedNodes))
+        reticulate::py_set_item(
+          nodeArray,
+          name,
+          np$array(colVals, dtype = nodeArray[name]$dtype)
+        )
+      }
+    }
+    if ("split_kind" %in% targetNames && !("split_kind" %in% savedNames)) {
+      # Legacy trees (< 1.10) only contain numeric splits (0) and leaves (-1).
+      splitKind <- np$where(
+        np$equal(nodeArray["left_child"], -1L),
+        -1L,
+        0L
+      )$astype(nodeArray["split_kind"]$dtype)
+      reticulate::py_set_item(nodeArray, "split_kind", splitKind)
+    }
+  }
+
+  nodeValues <- normalizeLegacyTreeValues(np$array(tree_dict["values"]))
+  state <- py$dict(
+    max_depth = tree_dict["max_depth"],
+    node_count = tree_dict["node_count"],
+    nodes = nodeArray,
+    values = nodeValues
   )
 
-  Tree$`__setstate__`(tree_dict)
+  nClassesArr <- np$array(reticulate::tuple(nClasses), dtype = np$intp)
+  if (reticulate::py_has_attr(treeMod$Tree, "_n_categories")) {
+    if (pythonDictHasKey(tree_dict, "_n_categories")) {
+      nCategories <- np$array(tree_dict["_n_categories"], dtype = np$intp)
+    } else {
+      nCategories <- np$full(as.integer(reticulate::py_to_r(nFeatures)), -1L, dtype = np$intp)
+    }
+    Tree <- treeMod$Tree(nFeatures, nClassesArr, nOutputs, nCategories)
+  } else {
+    Tree <- treeMod$Tree(nFeatures, nClassesArr, nOutputs)
+  }
+
+  Tree$`__setstate__`(state)
 
   return(Tree)
 }
 
+# Older scikit-learn stored class counts in `values` and normalized them when
+# predicting; recent versions return the stored values as probabilities.
+normalizeLegacyTreeValues <- function(values) {
+  np <- reticulate::import("numpy", convert = FALSE)
+  totals <- values$sum(axis = 2L, keepdims = TRUE)
+  hasMass <- np$greater(totals, 0)
+  isCounts <- np$logical_and(hasMass, np$greater(np$abs(np$subtract(totals, 1)), 1e-8))
+  if (!reticulate::py_to_r(np$any(isCounts))) {
+    return(values)
+  }
+  np$divide(values, totals, out = values$copy(), where = hasMass)
+}
+
+isPythonNone <- function(x) {
+  op <- reticulate::import("operator", convert = FALSE)
+  reticulate::py_bool(op$is_(x, reticulate::py_none()))
+}
+
+sanitizeSklearnTreeParams <- function(params, acceptsCategoricalFeatures) {
+  if (!is.list(params)) {
+    return(params)
+  }
+  if (!is.null(params$categorical_features) && length(params$categorical_features) > 0L) {
+    stop(
+      "Loading scikit-learn tree models fitted with categorical_features is not supported.",
+      call. = FALSE
+    )
+  }
+  if (!acceptsCategoricalFeatures) {
+    params$categorical_features <- NULL
+  }
+  params
+}
+
 serializeDecisionTree <- function(model) {
+  if (reticulate::py_has_attr(model, "is_categorical_") && !isPythonNone(model$is_categorical_)) {
+    stop(
+      "Serializing scikit-learn tree models fitted with categorical_features is not supported.",
+      call. = FALSE
+    )
+  }
   nFeaturesIn <- if (reticulate::py_has_attr(model, "n_features_in_")) {
     model$n_features_in_
   } else {
@@ -188,9 +309,16 @@ serializeDecisionTree <- function(model) {
 deSerializeDecisionTree <- function(model_dict) {
   np <- reticulate::import("numpy", convert = FALSE)
   sklearn <- reticulate::import("sklearn", convert = FALSE)
+  acceptsCategoricalFeatures <- "categorical_features" %in% names(
+    reticulate::py_to_r(sklearn$tree$DecisionTreeClassifier()$get_params())
+  )
+  params <- sanitizeSklearnTreeParams(
+    reticulate::py_to_r(model_dict["params"]),
+    acceptsCategoricalFeatures = acceptsCategoricalFeatures
+  )
   deserialized_model <- do.call(
     sklearn$tree$DecisionTreeClassifier,
-    reticulate::py_to_r(model_dict["params"])
+    params
   )
 
   deserialized_model$classes_ <- np$array(model_dict["classes_"])
@@ -198,6 +326,12 @@ deSerializeDecisionTree <- function(model_dict) {
   deserialized_model$n_classes_ <- model_dict["n_classes_"]
   deserialized_model$n_features_in_ <- model_dict["n_features_in_"]
   deserialized_model$n_outputs_ <- model_dict["n_outputs_"]
+  if (acceptsCategoricalFeatures) {
+    deserialized_model$is_categorical_ <- reticulate::py_none()
+    deserialized_model$`_categorical_encoder` <- reticulate::py_none()
+    deserialized_model$`_categorical_counts` <- reticulate::py_none()
+    deserialized_model$`_preprocessor` <- reticulate::py_none()
+  }
 
   tree <- deSerializeTree(
     model_dict["tree_"],
@@ -211,6 +345,12 @@ deSerializeDecisionTree <- function(model_dict) {
 }
 
 serializeRandomForest <- function(model) {
+  if (reticulate::py_has_attr(model, "is_categorical_") && !isPythonNone(model$is_categorical_)) {
+    stop(
+      "Serializing scikit-learn tree models fitted with categorical_features is not supported.",
+      call. = FALSE
+    )
+  }
   estimators <- list()
   for (i in 1:length(model$estimators_)) {
     estimators <- c(estimators, serializeDecisionTree(model$estimators_[i - 1]))
@@ -245,9 +385,16 @@ serializeRandomForest <- function(model) {
 deSerializeRandomForest <- function(model_dict) {
   np <- reticulate::import("numpy", convert = FALSE)
   sklearn <- reticulate::import("sklearn", convert = FALSE)
+  acceptsCategoricalFeatures <- "categorical_features" %in% names(
+    reticulate::py_to_r(sklearn$ensemble$RandomForestClassifier()$get_params())
+  )
+  params <- sanitizeSklearnTreeParams(
+    reticulate::py_to_r(model_dict["params"]),
+    acceptsCategoricalFeatures = acceptsCategoricalFeatures
+  )
   model <- do.call(
     sklearn$ensemble$RandomForestClassifier,
-    reticulate::py_to_r(model_dict["params"])
+    params
   )
 
   estimators <- list()
@@ -269,6 +416,12 @@ deSerializeRandomForest <- function(model_dict) {
   model$min_impurity_decrease <- model_dict["min_impurity_decrease"]
   model$min_impurity_split <- model_dict["min_impurity_split"]
   model$n_classes_ <- model_dict["n_classes_"]
+  if (acceptsCategoricalFeatures) {
+    model$is_categorical_ <- reticulate::py_none()
+    model$`_categorical_encoder` <- reticulate::py_none()
+    model$`_categorical_counts` <- reticulate::py_none()
+    model$`_preprocessor` <- reticulate::py_none()
+  }
 
   if (reticulate::py_bool(model_dict$oob_score_ != reticulate::py_none())) {
     model$oob_score_ <- model_dict["oob_score_"]
@@ -298,7 +451,11 @@ serializeAdaboost <- function(model) {
 deSerializeAdaboost <- function(model_dict) {
   np <- reticulate::import("numpy", convert = FALSE)
   sklearn <- reticulate::import("sklearn", convert = FALSE)
-  params <- sanitizeSklearnAdaBoostParams(reticulate::py_to_r(model_dict["params"]))
+  params <- restoreAdaBoostAlgorithm(
+    reticulate::py_to_r(model_dict["params"]),
+    supportsSammeR = reticulate::py_has_attr(sklearn$ensemble$AdaBoostClassifier, "_boost_real"),
+    acceptsAlgorithm = "algorithm" %in% names(reticulate::py_to_r(sklearn$ensemble$AdaBoostClassifier()$get_params()))
+  )
   model <- do.call(
     sklearn$ensemble$AdaBoostClassifier,
     params
@@ -315,6 +472,28 @@ deSerializeAdaboost <- function(model_dict) {
   model$estimator_weights_ <- np$array(model_dict["estimator_weights_"])
 
   return(model)
+}
+
+# The saved algorithm decides how predictions are combined, so it is kept when the
+# runtime can use it. Recent scikit-learn only implements SAMME.
+restoreAdaBoostAlgorithm <- function(params, supportsSammeR, acceptsAlgorithm) {
+  algorithm <- if (is.list(params)) params$algorithm else NULL
+  params <- sanitizeSklearnAdaBoostParams(params)
+  if (is.null(algorithm)) {
+    return(params)
+  }
+  if (identical(algorithm, "SAMME.R") && !supportsSammeR) {
+    stop(
+      "This AdaBoost model was fitted with algorithm = 'SAMME.R', which the installed ",
+      "scikit-learn no longer supports. Refit the model, or load it with an older ",
+      "scikit-learn that still implements SAMME.R.",
+      call. = FALSE
+    )
+  }
+  if (acceptsAlgorithm) {
+    params$algorithm <- algorithm
+  }
+  params
 }
 
 sanitizeSklearnAdaBoostParams <- function(params) {
