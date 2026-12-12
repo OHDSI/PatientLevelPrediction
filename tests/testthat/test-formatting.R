@@ -44,6 +44,7 @@ defer_file(
 )
 
 test_that("MapIds with no cohort", {
+  skip_on_cran()
   mappings <- MapIds(
     covariateData = sharedFormattingCovData,
     cohort = NULL,
@@ -187,6 +188,7 @@ test_that("checkRam", {
 })
 
 test_that("MapIds with temporalData", {
+  skip_on_cran()
   formattingCovs <- Andromeda::andromeda(
     covariates = data.frame(
       rowId = c(

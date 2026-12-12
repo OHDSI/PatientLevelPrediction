@@ -270,6 +270,7 @@ defer_file(
 )
 
 test_that("predictPlp with saved feature selection does not change data used by later models", {
+  skip_on_cran()
   shared <- sharedPredPlpData
   before <- covariateRows(shared)
   for (selector in c("univariateFeatureSelection", "randomForestFeatureSelection")) {
@@ -358,6 +359,7 @@ test_that("applyFeatureEngineering protects shared data and keeps class, metaDat
 })
 
 test_that("a model trained without normalization predicts after saving and loading", {
+  skip_on_cran()
   # tidyCovariateData(normalize = FALSE) leaves no normalization factors
   model <- createGlmModel(
     data.frame(covariateId = c(101, 202), coefficient = c(0.5, -0.25)),

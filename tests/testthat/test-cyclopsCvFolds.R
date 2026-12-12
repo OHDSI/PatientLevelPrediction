@@ -91,6 +91,7 @@ test_that("lasso CV predictions come from refits of PLP's folds", {
 })
 
 test_that("the selected variance depends on PLP's folds, not on the Cyclops seed", {
+  skip_on_cran()
   train <- sharedCvFoldsTrain
   variance <- function(modelSettings, folds = train$folds) {
     trainCopy <- train

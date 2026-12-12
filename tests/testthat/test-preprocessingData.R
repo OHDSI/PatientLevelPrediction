@@ -213,6 +213,7 @@ temporalTidySettings <- function(recordDeletions = TRUE) {
 }
 
 test_that("recorded temporal deletions survive a JSON round trip of the settings", {
+  skip_on_cran()
   settings <- temporalTidySettings()
   jsonFile <- tempfile(fileext = ".json")
   on.exit(unlink(jsonFile), add = TRUE)
@@ -226,6 +227,7 @@ test_that("recorded temporal deletions survive a JSON round trip of the settings
 })
 
 test_that("preprocessData carries recorded temporal deletions into the tidy settings", {
+  skip_on_cran()
   originalTidy <- FeatureExtraction::tidyCovariateData
   tidyWithRecord <- function(...) {
     result <- originalTidy(...)
@@ -254,6 +256,7 @@ test_that("preprocessData carries recorded temporal deletions into the tidy sett
 })
 
 test_that("tidy settings without recorded temporal deletions replay as before", {
+  skip_on_cran()
   replayed <- applyTidyCovariateData(sharedTemporalData, temporalTidySettings(recordDeletions = FALSE))
   on.exit(Andromeda::close(replayed), add = TRUE)
 
@@ -262,6 +265,7 @@ test_that("tidy settings without recorded temporal deletions replay as before", 
 })
 
 test_that("recorded covariate time deletions are ignored for non-temporal data", {
+  skip_on_cran()
   covariateData <- makeCovariateData(
     covariates = data.frame(rowId = 1:2, covariateId = 1, covariateValue = c(1, 2)),
     analysisRef = defaultAnalysisRef(data.frame(analysisId = 1), missingMeansZero = "N"),

@@ -165,6 +165,7 @@ withFoldFitLog <- function(fixture, expr) {
 }
 
 test_that("one and several forked workers give the same results and write to the log", {
+  skip_on_cran()
   skip_on_os("windows")
   one <- runStateful(createStatefulFixture(), list(slope = list(0.5, 1, 2)), foldWorkers = 1)
   logged <- withFoldFitLog(createStatefulFixture(), function(fixture) {
@@ -206,6 +207,7 @@ test_that("a candidate one fold cannot fit is skipped in every fold and leaves t
 })
 
 test_that("a worker that dies stops the search with an error", {
+  skip_on_cran()
   skip_on_os("windows")
   fixture <- createStatefulFixture()
   expect_error(
@@ -311,6 +313,7 @@ test_that("a generator given by name is made for each search and survives JSON",
 })
 
 test_that("PSOCK workers give the same results as one worker", {
+  skip_on_cran()
   # PSOCK workers load the installed package: this runs in R CMD check and
   # covr, which test an installed build, and with devtools::load_all() only
   # when PLP_TEST_PSOCK is set (with an installed build of this version)

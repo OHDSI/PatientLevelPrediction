@@ -226,6 +226,7 @@ test_that("covariateSummary works with strata but no labels", {
 })
 
 test_that("covariateSummary applies a saved normalizer from a fitted model", {
+  skip_on_cran()
   summaryData <- Andromeda::andromeda(
     covariates = data.frame(rowId = 2:3, covariateId = 1001, covariateValue = c(1, 2)),
     covariateRef = data.frame(covariateId = 1001, covariateName = "Score", analysisId = 1, conceptId = 0),

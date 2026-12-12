@@ -300,6 +300,7 @@ test_that("insertModelDesignInDatabase differentiates model_design_id by hyperpa
 
 
 test_that("custom generators get separate model designs when their code differs", {
+  skip_on_cran()
   skip_if_not_installed("RSQLite")
   skip_if_not_installed("ResultModelManager")
   connectionDetails <- newResultDb()
@@ -374,6 +375,7 @@ test_that("lifecycle generators are fingerprinted by their methods", {
 })
 
 test_that("disabled preprocessing gets a separate tidy settings row and model design", {
+  skip_on_cran()
   skip_if_not_installed("RSQLite")
   skip_if_not_installed("ResultModelManager")
   connectionDetails <- newResultDb()

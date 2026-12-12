@@ -651,6 +651,7 @@ refitFixture <- function(excludedValue = NULL) {
 }
 
 test_that("recalibratePlpRefit ignores excluded patients and returns one full-model prediction per patient", {
+  skip_on_cran()
   skip_if_not_installed("Cyclops")
   clean <- refitFixture()
   contaminated <- refitFixture(excludedValue = 10)

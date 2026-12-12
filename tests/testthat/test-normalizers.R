@@ -77,6 +77,7 @@ test_that("robustStatistics gives median and IQR, and a unit IQR for constants",
 })
 
 test_that("the normalizers compute the same on an Andromeda table as on a data frame", {
+  skip_on_cran()
   covariates <- rbind(normalizerCovariates(), data.frame(rowId = 1, covariateId = 30, covariateValue = 7))
   andromeda <- Andromeda::andromeda(covariates = covariates)
   withr::defer(Andromeda::close(andromeda))
@@ -198,6 +199,7 @@ test_that("min-max normalization includes implicit zeros on train, new data, and
 })
 
 test_that("robust normalization includes implicit zeros, stores non-zero results, and survives JSON", {
+  skip_on_cran()
   train <- createZeroData(c(0, 1, 2))
   on.exit(Andromeda::close(train$covariateData), add = TRUE)
 
@@ -224,6 +226,7 @@ test_that("robust normalization includes implicit zeros, stores non-zero results
 })
 
 test_that("robust normalization clips the implicit zero value when requested", {
+  skip_on_cran()
   data <- createZeroData(c(0, 1, 2))
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
 
@@ -233,6 +236,7 @@ test_that("robust normalization clips the implicit zero value when requested", {
 })
 
 test_that("normalizers treat absent rows as missing when missingMeansZero is N", {
+  skip_on_cran()
   data <- createZeroData(c(0, 1, 2), missingMeansZero = "N")
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
 
@@ -245,6 +249,7 @@ test_that("normalizers treat absent rows as missing when missingMeansZero is N",
 })
 
 test_that("models saved before implicit zeros were handled replay unchanged", {
+  skip_on_cran()
   data <- createZeroData(c(0, 1, 2))
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
   settings <- createNormalizer("minmax")

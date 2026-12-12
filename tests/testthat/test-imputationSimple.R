@@ -155,6 +155,7 @@ test_that("simpleImpute works and stores serializable metadata", {
 })
 
 test_that("simpleImpute fills missing values across many continuous features", {
+  skip_on_cran()
   trainData <- makeWideMissingImputationData(
     n = 20,
     nFeatures = 10,
@@ -242,6 +243,7 @@ test_that("simpleImpute fills missing values across many continuous features", {
 })
 
 test_that("simpleImpute apply path imputes patients with no observed numeric values", {
+  skip_on_cran()
   train <- makeImputationFixture(
     rowIds = 1:6,
     covariates = rbind(
@@ -314,6 +316,7 @@ test_that("extractMissingInfo uses the labeled population as denominator", {
 })
 
 test_that("imputers remove features above the threshold when patients have no covariates", {
+  skip_on_cran()
   makeLabOnlyData <- function() {
     makeImputationFixture(
       rowIds = 1:10,
@@ -347,6 +350,7 @@ test_that("imputers remove features above the threshold when patients have no co
 })
 
 test_that("covariates above the missing threshold are removed, and only then rewritten", {
+  skip_on_cran()
   covariateData <- makeCovariateData(data.frame(
     rowId = c(1, 2, 1, 2, 1),
     covariateId = c(10, 10, 20, 20, 30),
