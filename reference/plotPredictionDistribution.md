@@ -46,3 +46,48 @@ Create a plot showing the side-by-side boxplots of prediction
 distribution, by class \#'
 
 ## Examples
+
+``` r
+# \donttest{
+set.seed(42)
+n <- 200
+value <- stats::runif(n)
+prediction <- data.frame(
+  rowId = seq_len(n),
+  value = value,
+  outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+  ageYear = sample(25:75, n, replace = TRUE),
+  gender = sample(c(8507, 8532), n, replace = TRUE),
+  evaluationType = "Test"
+)
+attr(prediction, "metaData") <- list(modelType = "binary")
+plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
+#> Calulating evaluation summary Started @ 2026-12-12 14:44:01.971522
+#> Calculating Performance for Test
+#> =============
+#> Calculating AUC
+#> AUC                 81.53
+#> 95% lower AUC:      75.65
+#> 95% upper AUC:      87.42
+#> Calculating AUPRC
+#> AUPRC:              83.07
+#> Calculating Brier Score
+#> Brier:              0.18
+#> Eavg:               0.03
+#> Calculating Calibration-in-large
+#> Calibration in large- Mean predicted risk 0.5222 : observed risk 0.53
+#> Calibration in large- Intercept 0.0638
+#> Calculating Weak Calibration
+#> Weak calibration intercept: 0.0638 - gradient:0.8231
+#> Calculating Hosmer-Lemeshow Calibration Line
+#> Hosmer-Lemeshow calibration gradient: 0.92 intercept:         0.05
+#> Average Precision:  0.83
+#> Calulating threshold summary Started @ 2026-12-12 14:44:01.984289
+#> Calulating Demographic Based Evaluation Started @ 2026-12-12 14:44:01.987771
+#> Calculating Calibration Summary Started @ 2026-12-12 14:44:02.020501
+#> Calculating Quantiles Started @ 2026-12-12 14:44:02.036198
+#> Time to calculate evaluation metrics: 0.0696 secs
+plotPredictionDistribution(plpResult)
+
+# }
+```

@@ -40,3 +40,20 @@ to save to file in a different format.
 Create a plot showing the train/test generalizability diagnostic \#'
 
 ## Examples
+
+``` r
+# \donttest{
+covariateSummary <- data.frame(
+  TrainWithOutcome_CovariateMean = seq(0.1, 0.9, length.out = 10),
+  TestWithOutcome_CovariateMean = seq(0.12, 0.88, length.out = 10),
+  TrainWithNoOutcome_CovariateMean = seq(0.05, 0.85, length.out = 10),
+  TestWithNoOutcome_CovariateMean = seq(0.06, 0.84, length.out = 10)
+)
+plotGeneralizability(covariateSummary)
+
+#> TableGrob (1 x 2) "arrange": 2 grobs
+#>   z     cells    name           grob
+#> 1 1 (1-1,1-1) arrange gtable[layout]
+#> 2 2 (1-1,2-2) arrange gtable[layout]
+# }
+```

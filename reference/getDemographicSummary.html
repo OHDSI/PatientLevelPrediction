@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">PatientLevelPrediction</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Released version">6.7.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Released version">6.8.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -95,7 +95,45 @@ and gender group</p>
 
     <div class="section level2">
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
-
+    <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="co"># \donttest{</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/Random.html" class="external-link">set.seed</a></span><span class="op">(</span><span class="fl">42</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">n</span> <span class="op">&lt;-</span> <span class="fl">200</span></span></span>
+<span class="r-in"><span><span class="va">value</span> <span class="op">&lt;-</span> <span class="fu">stats</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/r/stats/Uniform.html" class="external-link">runif</a></span><span class="op">(</span><span class="va">n</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">prediction</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span></span></span>
+<span class="r-in"><span>  rowId <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/seq.html" class="external-link">seq_len</a></span><span class="op">(</span><span class="va">n</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>  value <span class="op">=</span> <span class="va">value</span>,</span></span>
+<span class="r-in"><span>  outcomeCount <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/numeric.html" class="external-link">as.numeric</a></span><span class="op">(</span><span class="fu">stats</span><span class="fu">::</span><span class="fu"><a href="https://rdrr.io/r/stats/Binomial.html" class="external-link">rbinom</a></span><span class="op">(</span><span class="va">n</span>, <span class="fl">1</span>, <span class="va">value</span><span class="op">)</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>  ageYear <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sample.html" class="external-link">sample</a></span><span class="op">(</span><span class="fl">25</span><span class="op">:</span><span class="fl">75</span>, <span class="va">n</span>, replace <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>  gender <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/sample.html" class="external-link">sample</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">8507</span>, <span class="fl">8532</span><span class="op">)</span>, <span class="va">n</span>, replace <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>  evaluationType <span class="op">=</span> <span class="st">"Test"</span></span></span>
+<span class="r-in"><span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">demographicSummary</span> <span class="op">&lt;-</span> <span class="fu">getDemographicSummary</span><span class="op">(</span></span></span>
+<span class="r-in"><span>  <span class="va">prediction</span>,</span></span>
+<span class="r-in"><span>  <span class="st">"binary"</span>,</span></span>
+<span class="r-in"><span>  typeColumn <span class="op">=</span> <span class="st">"evaluationType"</span></span></span>
+<span class="r-in"><span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="co"># show the demographic summary dataframe</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="va">demographicSummary</span><span class="op">)</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 'data.frame':	22 obs. of  12 variables:</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ ageGroup                   : chr  "Age group: 25-29" "Age group: 25-29" "Age group: 30-34" "Age group: 30-34" ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ genGroup                   : chr  "Female" "Male" "Female" "Male" ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ PersonCountAtRisk          : int  6 11 11 13 6 6 13 10 9 12 ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ PersonCountWithOutcome     : num  4 7 6 5 3 2 10 5 4 6 ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ averagePredictedProbability: num  0.816 0.591 0.473 0.467 0.467 ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ StDevPredictedProbability  : num  0.215 0.31 0.315 0.313 0.339 ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ MinPredictedProbability    : Named num  0.388945 0.089981 0.001571 0.000239 0.029086 ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "names")= chr [1:22] "0%" "0%" "0%" "0%" ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ P25PredictedProbability    : Named num  0.843 0.378 0.239 0.305 0.236 ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "names")= chr [1:22] "25%" "25%" "25%" "25%" ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ P50PredictedProbability    : Named num  0.883 0.592 0.475 0.432 0.475 ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "names")= chr [1:22] "50%" "50%" "50%" "50%" ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ P75PredictedProbability    : Named num  0.926 0.866 0.756 0.632 0.673 ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "names")= chr [1:22] "75%" "75%" "75%" "75%" ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ MaxPredictedProbability    : Named num  0.971 0.963 0.935 0.974 0.926 ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "names")= chr [1:22] "100%" "100%" "100%" "100%" ...</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ evaluation                 : chr  "Test" "Test" "Test" "Test" ...</span>
+<span class="r-in"><span><span class="co"># }</span></span></span>
+</code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside></div>

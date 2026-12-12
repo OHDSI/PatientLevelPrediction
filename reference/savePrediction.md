@@ -41,30 +41,23 @@ prediction <- data.frame(
 )
 saveLoc <- file.path(tempdir())
 savePrediction(prediction, saveLoc)
-#> [1] "/tmp/RtmpqUALGe/prediction.json"
+#> [1] "/tmp/RtmpFg5pqW/prediction.json"
 dir(saveLoc)
 #>  [1] "bslib-75c6fa7174b435157de4484d8e348aad"
 #>  [2] "downlit"                               
 #>  [3] "duckdb"                                
-#>  [4] "file207414d4d615.duckdb"               
-#>  [5] "file207414d4d615.duckdb.wal"           
-#>  [6] "file20741ce26cb1.duckdb"               
-#>  [7] "file20741ce26cb1.duckdb.wal"           
-#>  [8] "file207420f3a765"                      
-#>  [9] "file2074231343ba.duckdb"               
-#> [10] "file207436be1bf9.duckdb"               
-#> [11] "file207436be1bf9.duckdb.wal"           
-#> [12] "file20743df97e8e"                      
-#> [13] "file20743eb1af7c.duckdb"               
-#> [14] "file20743eb1af7c.duckdb.wal"           
-#> [15] "file20745d41dd78.duckdb"               
-#> [16] "file20745d41dd78.duckdb.wal"           
-#> [17] "file207468c3af0d.duckdb"               
-#> [18] "file207468c3af0d.duckdb.wal"           
-#> [19] "file207478139c36"                      
-#> [20] "file20747c42c7b1"                      
-#> [21] "prediction.json"                       
-#> [22] "temp_libpath207420edd826"              
+#>  [4] "file1f8c162e8d5"                       
+#>  [5] "file1f8c1db3b9c5"                      
+#>  [6] "file1f8c32cf2a2b.duckdb"               
+#>  [7] "file1f8c32cf2a2b.duckdb.wal"           
+#>  [8] "file1f8c4331be65"                      
+#>  [9] "file1f8c4daec1a0.duckdb"               
+#> [10] "file1f8c4daec1a0.duckdb.wal"           
+#> [11] "file1f8c5539158a.duckdb"               
+#> [12] "file1f8c70911dbd.duckdb"               
+#> [13] "file1f8c760a91db"                      
+#> [14] "prediction.json"                       
+#> [15] "temp_libpath1f8c1c6e696f"              
 
 # clean up
 unlink(file.path(saveLoc, "prediction.json"))

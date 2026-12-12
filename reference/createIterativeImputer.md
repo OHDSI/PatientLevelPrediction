@@ -78,7 +78,7 @@ createIterativeImputer(missingThreshold = 0.3, method = "pmm",
 #> [1] 0.5
 #> 
 #> $methodSettings$seed
-#> [1] 92007
+#> [1] 29276
 #> 
 #> 
 #> $addMissingIndicator

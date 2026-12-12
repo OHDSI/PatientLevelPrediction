@@ -44,15 +44,15 @@ prediction <- data.frame(rowId = 1:100,
                          evaluation = rep("Train", 100))
 getPredictionDistribution(prediction)
 #>   class PersonCount averagePredictedProbability StDevPredictedProbability
-#> 1     0          60                   0.4887031                 0.2945912
-#> 2     1          40                   0.4652769                 0.3049600
+#> 1     0          51                   0.4791701                 0.3174206
+#> 2     1          49                   0.4014959                 0.2658072
 #>   MinPredictedProbability P05PredictedProbability P25PredictedProbability
-#> 1            0.0034677039              0.05135562               0.2115317
-#> 2            0.0004050434              0.02626329               0.2207261
+#> 1             0.006921040              0.05281892               0.1585381
+#> 2             0.007417523              0.03399552               0.1667830
 #>   MedianPredictedProbability P75PredictedProbability P95PredictedProbability
-#> 1                  0.5178518               0.7429045               0.9211282
-#> 2                  0.4291551               0.7275602               0.9626023
+#> 1                  0.5393603               0.7637245               0.9411549
+#> 2                  0.3883403               0.5764457               0.8545851
 #>   MaxPredictedProbability evaluation
-#> 1               0.9959923      Train
-#> 2               0.9930453      Train
+#> 1               0.9875162      Train
+#> 2               0.9009653      Train
 ```

@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">PatientLevelPrediction</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Released version">6.7.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Released version">6.8.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -86,7 +86,152 @@
 
     <div class="section level2">
     <h2 id="ref-examples">Examples<a class="anchor" aria-label="anchor" href="#ref-examples"></a></h2>
-
+    <div class="sourceCode"><pre class="sourceCode r"><code><span class="r-in"><span><span class="co"># \donttest{</span></span></span>
+<span class="r-in"><span><span class="va">plpModel</span> <span class="op">&lt;-</span> <span class="fu"><a href="createGlmModel.html">createGlmModel</a></span><span class="op">(</span></span></span>
+<span class="r-in"><span>  coefficients <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/data.frame.html" class="external-link">data.frame</a></span><span class="op">(</span>covariateId <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">1002</span>, <span class="fl">8532001</span><span class="op">)</span>, coefficient <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="fl">0.05</span>, <span class="fl">0.3</span><span class="op">)</span><span class="op">)</span>,</span></span>
+<span class="r-in"><span>  intercept <span class="op">=</span> <span class="op">-</span><span class="fl">2</span></span></span>
+<span class="r-in"><span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">saveLoc</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/tempfile.html" class="external-link">tempdir</a></span><span class="op">(</span><span class="op">)</span>, <span class="st">"loadPlpModel"</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="savePlpModel.html">savePlpModel</a></span><span class="op">(</span><span class="va">plpModel</span>, <span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">saveLoc</span>, <span class="st">"savedModel"</span><span class="op">)</span><span class="op">)</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Creating directory to save model</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> [1] "/tmp/RtmpFg5pqW/loadPlpModel/savedModel"</span>
+<span class="r-in"><span><span class="va">loadedModel</span> <span class="op">&lt;-</span> <span class="fu">loadPlpModel</span><span class="op">(</span><span class="fu"><a href="https://rdrr.io/r/base/file.path.html" class="external-link">file.path</a></span><span class="op">(</span><span class="va">saveLoc</span>, <span class="st">"savedModel"</span><span class="op">)</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="co"># show design of loaded model</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/utils/str.html" class="external-link">str</a></span><span class="op">(</span><span class="va">loadedModel</span><span class="op">$</span><span class="va">modelDesign</span><span class="op">)</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> List of 12</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ targetId                  : NULL</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ outcomeId                 : NULL</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ restrictPlpDataSettings   :List of 5</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ studyStartDate   : chr ""</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ studyEndDate     : chr ""</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ firstExposureOnly: logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ washoutPeriod    : int 0</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ sampleSize       : NULL</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "class")= chr "restrictPlpDataSettings"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ covariateSettings         :List of 40</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ temporal                          : logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ temporalSequence                  : logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DemographicsGender                : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DemographicsAgeGroup              : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DemographicsRace                  : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DemographicsEthnicity             : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DemographicsIndexYear             : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DemographicsIndexMonth            : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ ConditionGroupEraLongTerm         : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ ConditionGroupEraShortTerm        : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DrugGroupEraLongTerm              : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DrugGroupEraShortTerm             : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DrugGroupEraOverlapping           : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ ProcedureOccurrenceLongTerm       : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ ProcedureOccurrenceShortTerm      : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DeviceExposureLongTerm            : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ DeviceExposureShortTerm           : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ MeasurementLongTerm               : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ MeasurementShortTerm              : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ MeasurementRangeGroupLongTerm     : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ MeasurementRangeGroupShortTerm    : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ MeasurementValueAsConceptLongTerm : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ MeasurementValueAsConceptShortTerm: logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ ObservationLongTerm               : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ ObservationShortTerm              : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ ObservationValueAsConceptLongTerm : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ ObservationValueAsConceptShortTerm: logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ CharlsonIndex                     : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ Dcsi                              : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ Chads2                            : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ Chads2Vasc                        : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ includedCovariateConceptIds       : list()</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ includedCovariateIds              : list()</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ addDescendantsToInclude           : logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ excludedCovariateConceptIds       : list()</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ addDescendantsToExclude           : logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ shortTermStartDays                : int -30</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ mediumTermStartDays               : int -180</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ endDays                           : int 0</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ longTermStartDays                 : int -365</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "class")= chr "covariateSettings"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "fun")= chr "getDbDefaultCovariateData"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ populationSettings        :List of 13</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ binary                        : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ includeAllOutcomes            : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ firstExposureOnly             : logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ washoutPeriod                 : int 0</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ removeSubjectsWithPriorOutcome: logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ priorOutcomeLookback          : int 99999</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ requireTimeAtRisk             : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ minTimeAtRisk                 : int 364</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ riskWindowStart               : int 1</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ startAnchor                   : chr "cohort start"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ riskWindowEnd                 : int 365</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ endAnchor                     : chr "cohort start"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ restrictTarToCohortEnd        : logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "class")= chr "populationSettings"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ sampleSettings            :List of 1</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ :List of 2</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ numberOutcomestoNonOutcomes: int 1</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ sampleSeed                 : int 1</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..- attr(*, "class")= chr "sampleSettings"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..- attr(*, "fun")= chr "sameData"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ featureEngineeringSettings:List of 1</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ : Named list()</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..- attr(*, "class")= chr "featureEngineeringSettings"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..- attr(*, "fun")= chr "sameData"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ preprocessSettings        :List of 3</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ minFraction     : int 0</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ normalize       : logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ removeRedundancy: logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "class")= chr "preprocessSettings"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ modelSettings             :List of 3</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ param    :List of 1</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ model:List of 4</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. .. ..$ intercept         : int -2</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. .. ..$ coefficients      :'data.frame':	2 obs. of  2 variables:</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. .. .. ..$ covariateId: int [1:2] 1002 8532001</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. .. .. ..$ coefficient: num [1:2] 0.05 0.3</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. .. ..$ mapping           : chr "logistic"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. .. ..$ predictionFunction: chr "PatientLevelPrediction::predictGlm"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ settings :List of 5</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ modelName          : chr "existingGlm"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ predict            : chr "predictGlm"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ saveType           : chr "RtoJson"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ modelType          : chr "binary"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ requiresDenseMatrix: logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ modelName: chr "existingGlm"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "class")= chr "modelSettings"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ splitSettings             :List of 4</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ test : num 0.25</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ train: num 0.75</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ seed : int 123</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ nfold: int 3</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "class")= chr "splitSettings"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "fun")= chr "randomSplitter"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ hyperparameterSettings    :List of 7</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ search               : chr "grid"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ tuningMetric         :List of 4</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ fun     :function (prediction)  </span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ maximize: logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ name    : chr "AUC"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   .. ..$ funArgs : list()</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ sampleSize           : NULL</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ randomSeed           : NULL</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ generator            : NULL</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ validation           : chr "cv"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ tuningMetricIsDefault: logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "class")= chr "hyperparameterSettings"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  $ executeSettings           :List of 6</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ runSplitData         : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ runSampleData        : logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ runFeatureEngineering: logi FALSE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ runPreprocessData    : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ runModelDevelopment  : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..$ runCovariateSummary  : logi TRUE</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   ..- attr(*, "class")= chr "executeSettings"</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>  - attr(*, "class")= chr "modelDesign"</span>
+<span class="r-in"><span></span></span>
+<span class="r-in"><span><span class="co"># clean up</span></span></span>
+<span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/unlink.html" class="external-link">unlink</a></span><span class="op">(</span><span class="va">saveLoc</span>, recursive <span class="op">=</span> <span class="cn">TRUE</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="co"># }</span></span></span>
+</code></pre></div>
     </div>
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>
     </nav></aside></div>

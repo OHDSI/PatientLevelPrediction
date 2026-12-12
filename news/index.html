@@ -7,7 +7,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">PatientLevelPrediction</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Released version">6.7.0</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Released version">6.8.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -57,6 +57,77 @@
       <small>Source: <a href="https://github.com/OHDSI/PatientLevelPrediction/blob/develop/NEWS.md" class="external-link"><code>NEWS.md</code></a></small>
     </div>
 
+    <div class="section level2">
+<h2 class="pkg-version" data-toc-text="6.8.0" id="patientlevelprediction-680">PatientLevelPrediction 6.8.0<a class="anchor" aria-label="anchor" href="#patientlevelprediction-680"></a></h2>
+<div class="section level3">
+<h3 id="breaking-changes-6-8-0">Breaking changes<a class="anchor" aria-label="anchor" href="#breaking-changes-6-8-0"></a></h3>
+<ul><li>
+<code><a href="../reference/createPlpResultTables.html">createPlpResultTables()</a></code> now defaults to <code>deleteTables = FALSE</code>, and <code>deleteTables = TRUE</code> removes existing results from a complete schema. <code><a href="../reference/insertResultsToSqlite.html">insertResultsToSqlite()</a></code> (new <code>deleteTables</code> argument, default <code>TRUE</code>) and <code><a href="../reference/viewPlp.html">viewPlp()</a></code> replace the database contents instead of keeping analyses from earlier runs.</li>
+<li>
+<code><a href="../reference/createDefaultSplitSetting.html">createDefaultSplitSetting()</a></code> defaults <code>trainFraction</code> to <code>1 - testFraction</code> and stops when the fractions sum to more than 1 (calls setting <code>testFraction</code> other than 0.25 without <code>trainFraction</code> get different splits).</li>
+<li>scikit-learn AdaBoost models are fitted with SAMME and keep the saved algorithm when loaded. SAMME.R models stop with an error on recent scikit-learn instead of giving different risks.</li>
+</ul></div>
+<div class="section level3">
+<h3 id="new-features-6-8-0">New features<a class="anchor" aria-label="anchor" href="#new-features-6-8-0"></a></h3>
+<ul><li>Hyperparameter search now supports warm-starting (stateful tuning across candidates within each fold) via optional custom-model hooks: <code>prepareFold</code> (prepares each fold’s training data once, e.g., as a Cyclops data object), a <code>train</code> function accepting <code>context</code>, <code>updateState</code>, <code>fitInfo</code>, and <code>parallelFolds</code>. State never leaves its fold, and the final fit on all training rows starts without it; models without these hooks fit as before (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/712" class="external-link">#712</a>).</li>
+<li>
+<code><a href="../reference/createHyperparameterSettings.html">createHyperparameterSettings()</a></code> gains <code>foldWorkers</code> (default <code>1</code>, fit folds in parallel worker processes where supported), <code>selector</code> (default <code>NULL</code>, e.g., a one-standard-error rule), <code>generatorArgs</code> (default <code><a href="https://rdrr.io/r/base/list.html" class="external-link">list()</a></code>, allowing generators to be passed by name so they survive JSON serialization), and <code>validation = "trainValidation"</code> (fits each candidate once on all folds except the last, storing <code>"TrainValidation"</code> predictions; ignored by Cyclops models). Default behavior is unchanged; the results database now records the tuning metric (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/707" class="external-link">#707</a>, <a href="https://github.com/OHDSI/PatientLevelPrediction/issues/712" class="external-link">#712</a>).</li>
+<li>Interrupted hyperparameter searches can resume when <code>resumeSearch = TRUE</code> is set in model settings (or globally with <code>options(plp.resumeSearch = TRUE)</code>). Custom models whose data or settings contain objects PLP cannot hash directly (e.g., Python objects or database connections) can provide a <code>fingerprint</code> hook; see “Resuming an interrupted search” in the custom models vignette (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/714" class="external-link">#714</a>).</li>
+<li>Exported <code>logLikelihoodMetric</code>, <code>aucMetric</code>, <code>auprcMetric</code>, <code><a href="../reference/stopCandidate.html">stopCandidate()</a></code> (to skip unfittable hyperparameter candidates such as out-of-memory failures without aborting the search), and <code><a href="../reference/recordFeatureEngineeringStep.html">recordFeatureEngineeringStep()</a></code> (for custom feature engineering steps; older steps still work) (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/700" class="external-link">#700</a>, <a href="https://github.com/OHDSI/PatientLevelPrediction/issues/706" class="external-link">#706</a>, <a href="https://github.com/OHDSI/PatientLevelPrediction/issues/712" class="external-link">#712</a>).</li>
+<li>
+<code><a href="../reference/createLearningCurve.html">createLearningCurve()</a></code> now accepts <code>hyperparameterSettings</code> (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/706" class="external-link">#706</a>).</li>
+<li>
+<code><a href="../reference/createIterativeImputer.html">createIterativeImputer()</a></code> records a seed for predictive mean matching (<code>methodSettings$pmm$seed</code>, drawn when omitted), making imputations reproducible from settings (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/702" class="external-link">#702</a>).</li>
+<li>Custom model hooks: <code>prepareData</code> receives <code>settings</code> when it declares a <code>settings</code> argument, save handlers can set <code>fileName</code> (default <code>"model.json"</code>), and the custom models vignette has been updated for the current interface (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/706" class="external-link">#706</a>).</li>
+</ul></div>
+<div class="section level3">
+<h3 id="performance-and-internal-improvements-6-8-0">Performance and internal improvements<a class="anchor" aria-label="anchor" href="#performance-and-internal-improvements-6-8-0"></a></h3>
+<ul><li>Faster runs with lower disk usage: fewer copies of covariate data across covariate summaries, tidying, feature engineering, imputation, normalization, sampling, and sparse matrix building, and temporary copies are closed promptly instead of waiting for garbage collection (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/702" class="external-link">#702</a>).</li>
+<li>
+<code>priorCoefs</code> transfer learning passes the source model to Cyclops as a single offset covariate instead of copied fixed-coefficient columns, avoiding data duplication and multi-thread slowdowns on Cyclops 3.7.1 (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/708" class="external-link">#708</a>).</li>
+<li>Model, feature engineering, sampling, and splitting hooks are resolved uniformly (function, function name, or <code>"pkg::fn"</code> from a loaded namespace) and validated up front before fitting so missing or misspelled hooks fail immediately (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/706" class="external-link">#706</a>).</li>
+<li>The scikit-learn iterative imputer saves its fitted steps and applies them in R at prediction time without requiring Python.</li>
+<li>Errors in variable importance are logged as warnings instead of info messages, and newly saved GLM and Cyclops models retain full numeric precision.</li>
+</ul></div>
+<div class="section level3">
+<h3 id="bug-fixes-6-8-0">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-6-8-0"></a></h3>
+<ul><li>
+<strong>Privacy &amp; results database:</strong>
+<ul><li>Fixed <code><a href="../reference/extractDatabaseToCsv.html">extractDatabaseToCsv()</a></code> not applying <code>minCellCount</code> due to an upper-case table name lookup, and expanded censoring rules in both <code><a href="../reference/extractDatabaseToCsv.html">extractDatabaseToCsv()</a></code> and <code><a href="../reference/savePlpShareable.html">savePlpShareable()</a></code> (covering threshold summary, attrition, evaluation counts, survival diagnostics/calibration, and derived values that could reveal small counts); missing counts are left uncensored (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/709" class="external-link">#709</a>).</li>
+<li>Survival calibration summaries are now uploaded to the results database (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/691" class="external-link">#691</a>, <a href="https://github.com/OHDSI/PatientLevelPrediction/issues/720" class="external-link">#720</a>, <a href="https://github.com/algoria-contributions" class="external-link">@algoria-contributions</a>). <code>Migration_4</code> adds <code>observed_incidence_lb</code> and <code>observed_incidence_ub</code> to <code>calibration_summary</code>, and <code>person_count_with_outcome</code> is <code>NULL</code> for survival rows.</li>
+<li>Fixed <code><a href="../reference/viewPlp.html">viewPlp()</a></code> with a single external validation result, storing full cohort definitions across database platforms, distinguishing model designs by custom generator/metric/preprocessing, and updating or clearing summaries on re-upload.</li>
+</ul></li>
+<li>
+<strong>Evaluation &amp; survival:</strong>
+<ul><li>Fixed scaled Brier score (now scaled by observed prevalence; changes values when mean risk differs from prevalence), average precision with tied scores, F1 at zero-case thresholds, calibration E-statistics at 0/1 predictions, <code><a href="../reference/calibrationLine.html">calibrationLine()</a></code> Hosmer-Lemeshow degrees of freedom, pooled sparse <code><a href="../reference/covariateSummary.html">covariateSummary()</a></code> (and strata without labels), unknown gender reporting, and distinct-person counts in <code><a href="../reference/summary.plpData.html">summary.plpData()</a></code>.</li>
+<li>Fixed survival evaluation and calibration at the end of the risk window (including delayed windows and day-0 starts), <code><a href="../reference/setCoxModel.html">setCoxModel()</a></code> absolute risks missing the Cyclops baseline offset (changes calibration/Brier, not AUC), survival net benefit and threshold summaries on non-probability predictions, <code>weakRecalibration</code>, <code><a href="../reference/outcomeSurvivalPlot.html">outcomeSurvivalPlot()</a></code>, and survival calibration plots (<code><a href="../reference/plotSmoothCalibration.html">plotSmoothCalibration()</a></code> now stops for survival models, <a href="https://github.com/OHDSI/PatientLevelPrediction/issues/270" class="external-link">#270</a>).</li>
+</ul></li>
+<li>
+<strong>Data extraction, splitting, sampling &amp; simulation:</strong>
+<ul><li>Fixed <code>createRestrictPlpDataSettings(sampleSize = )</code>, which gave a biased sample and failed on Oracle; it now samples people by a hash of <code>person_id</code> and keeps all cohort entries of sampled people (results using <code>sampleSize</code> will change, <a href="https://github.com/OHDSI/PatientLevelPrediction/issues/689" class="external-link">#689</a>).</li>
+<li>Fixed <code>overSample</code> generating duplicate rowIds or hanging on single-class folds (models trained with <code>type = "overSample"</code> will change), edge cases in under-/oversampling, recurrent outcomes with <code>binary = FALSE</code>, same-day episodes with <code>restrictTarToCohortEnd = TRUE</code>, and reloading <code>plpData</code> with a custom population.</li>
+<li>Fixed <code><a href="../reference/getCohortCovariateData.html">getCohortCovariateData()</a></code> target <code>cohortIds</code> filtering, count and age-interaction cohort covariates (<code>analysisRef</code> and scaling), and <code><a href="../reference/simulatePlpData.html">simulatePlpData()</a></code> <code>analysisRef</code> metadata and seed reproducibility.</li>
+</ul></li>
+<li>
+<strong>Models, tuning &amp; external validation:</strong>
+<ul><li>Fixed <code>priorCoefs</code> coefficient matching and CV refits (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/684" class="external-link">#684</a>), failed transfer-model fallback predictions, <code>NA</code> fold tuning metrics (now omitted from the mean instead of stopping the search), tie-breaking CV predictions, random search <code>randomSeed</code> handling, LightGBM covariate importance mapping, Cyclops ignored-hyperparameter warnings, <code><a href="../reference/runPlp.html">runPlp()</a></code> continuing when test-set prediction fails, <code><a href="../reference/validateMultiplePlp.html">validateMultiplePlp()</a></code> with no analyses, and stopping on unknown <code>saveType</code>.</li>
+<li>Fixed <code><a href="../reference/pfi.html">pfi()</a></code> for non-Cyclops models and within-population permutation, direct <code><a href="../reference/predictPlp.html">predictPlp()</a></code> population alignment on sparse models, external validation extracting covariates per model design, recalibration (<code>recalibrationInTheLarge</code>, <code><a href="../reference/recalibratePlpRefit.html">recalibratePlpRefit()</a></code>, and preserving validation results if recalibration fails), and leakage diagnostics window reading.</li>
+<li>Fixed <code><a href="../reference/setDecisionTree.html">setDecisionTree()</a></code> with non-integer seeds, <code><a href="../reference/createSklearnModel.html">createSklearnModel()</a></code> without <code>covariateMap</code> (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/531" class="external-link">#531</a>), <code><a href="../reference/setPythonEnvironment.html">setPythonEnvironment()</a></code> with virtualenvs, loading legacy scikit-learn tree models (class counts vs probabilities), and saving/loading scikit-learn tree models on scikit-learn 1.10+ (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/723" class="external-link">#723</a>).</li>
+</ul></li>
+<li>
+<strong>Feature engineering &amp; imputation:</strong>
+<ul><li>Fixed feature engineering replay mutating caller data, saving/loading models with <code>normalize = FALSE</code> or normalizers/rare feature removers/empty tables, <code>missingMeansZero = "Y"</code> normalization, spline ID prefix collisions, rare-feature prevalence denominator, and <code>removeRedundancy = TRUE</code> temporal replay.</li>
+<li>Fixed <code><a href="../reference/createStratifiedImputationSettings.html">createStratifiedImputationSettings()</a></code>, <code><a href="../reference/createSimpleImputer.html">createSimpleImputer()</a></code> for patients without numeric covariates, <code><a href="../reference/createIterativeImputer.html">createIterativeImputer()</a></code> missingness denominators, missingness indicator ID collisions, unseen PMM predictors, and PMM imputation with constant or fold-constant sparse predictors on <code>glmnet</code> 5.x (<a href="https://github.com/OHDSI/PatientLevelPrediction/issues/724" class="external-link">#724</a>).</li>
+</ul></li>
+</ul></div>
+</div>
+    <div class="section level2">
+<h2 class="pkg-version" data-toc-text="6.7.1" id="patientlevelprediction-671">PatientLevelPrediction 6.7.1<a class="anchor" aria-label="anchor" href="#patientlevelprediction-671"></a></h2><p class="text-muted">CRAN release: 2026-11-20</p>
+<div class="section level3">
+<h3 id="bug-fixes-6-7-1">Bug fixes<a class="anchor" aria-label="anchor" href="#bug-fixes-6-7-1"></a></h3>
+<ul><li>Preserved integer storage for bin indices in internal <code>cut2()</code> before constructing the returned factor, fixing an R-devel compatibility error in <code><a href="https://rdrr.io/r/base/structure.html" class="external-link">base::structure()</a></code>.</li>
+</ul></div>
+</div>
     <div class="section level2">
 <h2 class="pkg-version" data-toc-text="6.7.0" id="patientlevelprediction-670">PatientLevelPrediction 6.7.0<a class="anchor" aria-label="anchor" href="#patientlevelprediction-670"></a></h2><p class="text-muted">CRAN release: 2026-09-21</p>
 <div class="section level3">

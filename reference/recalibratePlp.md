@@ -57,20 +57,20 @@ attr(prediction, "metaData") <- list(modelType = "binary")
 outcomeRate <- mean(prediction$outcomeCount)
 observedRisk <- mean(prediction$value)
 message("outcome rate is: ", outcomeRate)
-#> outcome rate is: 0.12
+#> outcome rate is: 0.1
 message("observed risk is: ", observedRisk)
-#> observed risk is: 0.482718767134938
+#> observed risk is: 0.471177049519029
 # lets recalibrate the predictions
 prediction <- recalibratePlp(prediction, 
                              analysisId = "recalibration", 
                              method = "recalibrationInTheLarge")
 recalibratedRisk <- mean(prediction$value)
 message("recalibrated risk with recalibration in the large is: ", recalibratedRisk)
-#> recalibrated risk with recalibration in the large is: 0.301359383568707
+#> recalibrated risk with recalibration in the large is: 0.28558852488758
 prediction <- recalibratePlp(prediction, 
                              analysisId = "recalibration", 
                              method = "weakRecalibration")
 recalibratedRisk <- mean(prediction$value)
 message("recalibrated risk with weak recalibration is: ", recalibratedRisk)
-#> recalibrated risk with weak recalibration is: 0.240906255712472
+#> recalibrated risk with weak recalibration is: 0.223725683258465
 ```
