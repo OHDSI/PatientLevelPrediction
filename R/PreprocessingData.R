@@ -71,12 +71,11 @@ createPreprocessSettings <- function(
 #' The data processed
 #' @return The covariateData object with the processed covariates
 #' @examples
-#' library(dplyr)
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 50, seed = 42)
 #' preProcessedData <- preprocessData(plpData$covariateData, createPreprocessSettings())
 #' # check age is normalized by max value
-#' preProcessedData$covariates %>% dplyr::filter(.data$covariateId == 1002)
+#' dplyr::filter(preProcessedData$covariates, .data$covariateId == 1002)
 #' @export
 preprocessData <- function(covariateData,
                            preprocessSettings = createPreprocessSettings()) {
@@ -98,8 +97,10 @@ preprocessData <- function(covariateData,
     attr(covariateData, "metaData")$deletedInfrequentCovariateIds,
     attr(covariateData, "metaData")$deletedRedundantCovariateIds
   ))
-  covariateData$covariateRef <- covariateData$covariateRef %>%
-    dplyr::filter(!.data$covariateId %in% removed)
+  if (length(removed) > 0L) {
+    covariateData$covariateRef <- covariateData$covariateRef %>%
+      dplyr::filter(!.data$covariateId %in% !!removed)
+  }
 
   metaData$tidyCovariateDataSettings <- attr(covariateData, "metaData")
   metaData$preprocessSettings <- preprocessSettingsInput

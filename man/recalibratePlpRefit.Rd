@@ -29,16 +29,17 @@ Recalibrating a model by refitting it
 }
 \examples{
 \donttest{ \dontshow{ # takes too long }
+plpModel <- createGlmModel(
+  coefficients = data.frame(covariateId = c(1002, 8532001), coefficient = c(0.05, 0.3)),
+  intercept = -2
+)
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-saveLoc <- file.path(tempdir(), "recalibratePlpRefit")
-plpResults <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-newData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+newData <- simulatePlpData(simulationProfile, n = 150, seed = 42)
 newPopulation <- createStudyPopulation(newData, outcomeId = 3)
-predictions <- recalibratePlpRefit(plpModel = plpResults$model, 
-                                   newPopulation = newPopulation, 
-                                   newData = newData)
-# clean up
-unlink(saveLoc, recursive = TRUE)
+predictions <- recalibratePlpRefit(
+  plpModel = plpModel,
+  newPopulation = newPopulation,
+  newData = newData
+)
 }
 }

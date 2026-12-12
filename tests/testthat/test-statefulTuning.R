@@ -144,19 +144,40 @@ test_that("fold fits are seeded per candidate and fold, without changing the cal
 
 # R CMD check allows at most 2 cores (_R_CHECK_LIMIT_CORES_); with 3 folds on
 # 2 workers, one worker keeps two folds
-test_that("one and several forked workers give the same results", {
+withFoldFitLog <- function(fixture, expr) {
+  train <- fixture$settings$train
+  fixture$settings$train <- function(dataMatrix, labels, hyperParameters, settings, context) {
+    ParallelLogger::logInfo("fold fit ", context$foldId)
+    train(dataMatrix, labels, hyperParameters, settings, context)
+  }
+  logFile <- tempfile(fileext = ".txt")
+  withr::defer(unlink(logFile))
+  loggers <- ParallelLogger::getLoggers()
+  withr::defer({
+    ParallelLogger::clearLoggers()
+    for (logger in loggers) ParallelLogger::registerLogger(logger)
+  })
+  ParallelLogger::clearLoggers()
+  ParallelLogger::addDefaultFileLogger(logFile, name = "TUNING_TEST")
+  result <- expr(fixture)
+  lines <- grep("fold fit [0-9]", readLines(logFile), value = TRUE)
+  list(result = result, lines = lines)
+}
+
+test_that("one and several forked workers give the same results and write to the log", {
+  skip_on_cran()
   skip_on_os("windows")
-  run <- function(workers) {
-    fixture <- createStatefulFixture()
-    runStateful(fixture, list(slope = list(0.5, 1, 2)), foldWorkers = workers)
-  }
-  one <- run(1)
-  for (workers in 2) {
-    several <- run(workers)
-    expect_equal(withoutTimes(several$paramSearch), withoutTimes(one$paramSearch))
-    expect_identical(several$prediction, one$prediction)
-    expect_identical(several$model, one$model)
-  }
+  one <- runStateful(createStatefulFixture(), list(slope = list(0.5, 1, 2)), foldWorkers = 1)
+  logged <- withFoldFitLog(createStatefulFixture(), function(fixture) {
+    runStateful(fixture, list(slope = list(0.5, 1, 2)), foldWorkers = 2)
+  })
+  several <- logged$result
+  expect_equal(withoutTimes(several$paramSearch), withoutTimes(one$paramSearch))
+  expect_identical(several$prediction, one$prediction)
+  expect_identical(several$model, one$model)
+  # 3 candidates on 3 folds
+  expect_length(logged$lines, 9)
+  expect_true(any(grepl("Thread 1", logged$lines)) && any(grepl("Thread 2", logged$lines)))
 })
 
 test_that("a candidate one fold cannot fit is skipped in every fold and leaves the later results unchanged", {
@@ -185,38 +206,8 @@ test_that("a candidate one fold cannot fit is skipped in every fold and leaves t
   expect_identical(several$prediction, one$prediction)
 })
 
-# A model whose fold fits write to the log, and the log lines of a search
-loggedFoldFits <- function(workers, type) {
-  fixture <- createStatefulFixture()
-  fixture$settings$parallelFolds <- type
-  train <- fixture$settings$train
-  fixture$settings$train <- function(dataMatrix, labels, hyperParameters, settings, context) {
-    ParallelLogger::logInfo("fold fit ", context$foldId)
-    train(dataMatrix, labels, hyperParameters, settings, context)
-  }
-  logFile <- tempfile(fileext = ".txt")
-  withr::defer(unlink(logFile))
-  loggers <- ParallelLogger::getLoggers()
-  withr::defer({
-    ParallelLogger::clearLoggers()
-    for (logger in loggers) ParallelLogger::registerLogger(logger)
-  })
-  ParallelLogger::clearLoggers()
-  ParallelLogger::addDefaultFileLogger(logFile, name = "TUNING_TEST")
-  runStateful(fixture, list(slope = list(0.5, 1)), foldWorkers = workers)
-  # the fold fits; the final fit (no fold) runs in this process
-  grep("fold fit [0-9]", readLines(logFile), value = TRUE)
-}
-
-test_that("fold workers write to the log, naming the worker", {
-  skip_on_os("windows")
-  lines <- loggedFoldFits(2, "fork")
-  # 2 candidates on 3 folds
-  expect_length(lines, 6)
-  expect_true(any(grepl("Thread 1", lines)) && any(grepl("Thread 2", lines)))
-})
-
 test_that("a worker that dies stops the search with an error", {
+  skip_on_cran()
   skip_on_os("windows")
   fixture <- createStatefulFixture()
   expect_error(
@@ -322,6 +313,7 @@ test_that("a generator given by name is made for each search and survives JSON",
 })
 
 test_that("PSOCK workers give the same results as one worker", {
+  skip_on_cran()
   # PSOCK workers load the installed package: this runs in R CMD check and
   # covr, which test an installed build, and with devtools::load_all() only
   # when PLP_TEST_PSOCK is set (with an installed build of this version)
@@ -330,24 +322,27 @@ test_that("PSOCK workers give the same results as one worker", {
     loadedForDevelopment && !identical(Sys.getenv("PLP_TEST_PSOCK"), "true"),
     "loaded with load_all() and PLP_TEST_PSOCK is not set"
   )
-  run <- function(workers) {
+  makePsockFixture <- function() {
     fixture <- createStatefulFixture()
     fixture$settings$parallelFolds <- "psock"
     # a sparse matrix, whose methods the workers have to load
     fixture$data <- Matrix::Matrix(fixture$data, sparse = TRUE)
-    runStateful(fixture, list(slope = list(0.5, 1, 2)), foldWorkers = workers)
+    fixture
   }
-  one <- run(1)
-  several <- run(2)
+  one <- runStateful(makePsockFixture(), list(slope = list(0.5, 1, 2)), foldWorkers = 1)
+  logged <- withFoldFitLog(makePsockFixture(), function(fixture) {
+    runStateful(fixture, list(slope = list(0.5, 1, 2)), foldWorkers = 2)
+  })
+  several <- logged$result
   expect_equal(withoutTimes(several$paramSearch), withoutTimes(one$paramSearch))
   expect_identical(several$prediction, one$prediction)
   # socket workers get PLP's loggers
-  lines <- loggedFoldFits(2, "psock")
+  lines <- logged$lines
   expect_true(length(lines) > 0 && all(grepl("Thread [12]", lines)))
   # two processes append to the same log file; on Windows appends are not
   # atomic, so a line can be overwritten by the other worker's
   if (.Platform$OS.type != "windows") {
-    expect_length(lines, 6)
+    expect_length(lines, 9)
     expect_true(any(grepl("Thread 2", lines)))
   }
 })

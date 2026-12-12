@@ -43,36 +43,54 @@ are found and the connection and database settings for the new data
 # first develop a model using runMultiplePlp
 connectionDetails <- Eunomia::getEunomiaConnectionDetails()
 Eunomia::createCohorts(connectionDetails = connectionDetails)
-databaseDetails <- createDatabaseDetails(connectionDetails = connectionDetails,
-                                         cdmDatabaseId = "1",
-                                         cdmDatabaseName = "Eunomia",
-                                         cdmDatabaseSchema = "main",
-                                         targetId = 1,
-                                         outcomeIds = 3)
-covariateSettings <- 
- FeatureExtraction::createCovariateSettings(useDemographicsGender = TRUE,
-   useDemographicsAge = TRUE, useConditionOccurrenceLongTerm = TRUE)
-modelDesign <- createModelDesign(targetId = 1, 
-                                 outcomeId = 3,
-                                 modelSettings = setLassoLogisticRegression(seed = 42),
-                                 covariateSettings = covariateSettings)
-saveLoc <- file.path(tempdir(), "valiateMultiplePlp", "development")
-results <- runMultiplePlp(databaseDetails = databaseDetails,
-               modelDesignList = list(modelDesign),
-               saveDirectory = saveLoc)
-# now validate the model on a Eunomia but with a different target
+databaseDetails <- createDatabaseDetails(
+  connectionDetails = connectionDetails,
+  cdmDatabaseId = "1",
+  cdmDatabaseName = "Eunomia",
+  cdmDatabaseSchema = "main",
+  targetId = 1,
+  outcomeIds = 3
+)
+covariateSettings <- FeatureExtraction::createCovariateSettings(
+  useDemographicsGender = TRUE,
+  useDemographicsAge = TRUE
+)
+modelDesign <- createModelDesign(
+  targetId = 1,
+  outcomeId = 3,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  covariateSettings = covariateSettings,
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  preprocessSettings = NULL,
+  runCovariateSummary = FALSE
+)
+baseLoc <- file.path(tempdir(), "validateMultiplePlp")
+saveLoc <- file.path(baseLoc, "development")
+results <- runMultiplePlp(
+  databaseDetails = databaseDetails,
+  modelDesignList = list(modelDesign),
+  skipDiagnostics = TRUE,
+  saveDirectory = saveLoc
+)
+# now validate the model on Eunomia with a different target
 analysesLocation <- saveLoc
-validationDatabaseDetails <- createDatabaseDetails(connectionDetails = connectionDetails,
-                                                   cdmDatabaseId = "2",
-                                                   cdmDatabaseName = "EunomiaNew",
-                                                   cdmDatabaseSchema = "main",
-                                                   targetId = 4,
-                                                   outcomeIds = 3)
-newSaveLoc <- file.path(tempdir(), "valiateMultiplePlp", "validation")
-validateMultiplePlp(analysesLocation = analysesLocation,
-                    validationDatabaseDetails = validationDatabaseDetails,
-                    saveDirectory = newSaveLoc)
+validationDatabaseDetails <- createDatabaseDetails(
+  connectionDetails = connectionDetails,
+  cdmDatabaseId = "2",
+  cdmDatabaseName = "EunomiaNew",
+  cdmDatabaseSchema = "main",
+  targetId = 4,
+  outcomeIds = 3
+)
+newSaveLoc <- file.path(baseLoc, "validation")
+validateMultiplePlp(
+  analysesLocation = analysesLocation,
+  validationDatabaseDetails = validationDatabaseDetails,
+  saveDirectory = newSaveLoc
+)
 # the results could now be viewed in the shiny app with viewMultiplePlp(newSaveLoc)
+# clean up
+unlink(baseLoc, recursive = TRUE)
 }
 \dontshow{\}) # examplesIf}
 }

@@ -7,7 +7,7 @@
 ^.vscode$
 standalone
 deploy.sh
-extras/*
+^extras(/|$)
 man-roxygen
 compare_versions
 .github

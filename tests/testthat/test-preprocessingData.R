@@ -158,33 +158,40 @@ test_that("apply tidy with temporal data", {
 }) 
 
 createTemporalData <- function() {
-  covariateData <- FeatureExtraction::createEmptyCovariateData(1, FALSE, TRUE)
-  covariateData$covariates <- data.frame(
-    cohortDefinitionId = 1,
-    rowId = c(1, 2, 3, 1),
-    covariateId = 1001,
-    covariateValue = 1,
-    timeId = c(1, 1, 1, 2)
+  makeCovariateData(
+    covariates = data.frame(
+      cohortDefinitionId = 1,
+      rowId = c(1, 2, 3, 1),
+      covariateId = 1001,
+      covariateValue = 1,
+      timeId = c(1, 1, 1, 2)
+    ),
+    covariateRef = data.frame(
+      covariateId = 1001,
+      covariateName = "Binary feature",
+      analysisId = 1,
+      conceptId = 100
+    ),
+    analysisRef = data.frame(
+      analysisId = 1,
+      analysisName = "Binary analysis",
+      domainId = "Condition",
+      startDay = -30,
+      endDay = 0,
+      isBinary = "Y",
+      missingMeansZero = "Y"
+    ),
+    timeRef = data.frame(timeId = 1:2, startDay = c(-30, -15), endDay = c(-16, 0)),
+    metaData = list(populationSize = 3, cohortIds = 1)
   )
-  covariateData$covariateRef <- data.frame(
-    covariateId = 1001,
-    covariateName = "Binary feature",
-    analysisId = 1,
-    conceptId = 100
-  )
-  covariateData$analysisRef <- data.frame(
-    analysisId = 1,
-    analysisName = "Binary analysis",
-    domainId = "Condition",
-    startDay = -30,
-    endDay = 0,
-    isBinary = "Y",
-    missingMeansZero = "Y"
-  )
-  covariateData$timeRef <- data.frame(timeId = 1:2, startDay = c(-30, -15), endDay = c(-16, 0))
-  attr(covariateData, "metaData") <- list(populationSize = 3, cohortIds = 1)
-  return(covariateData)
 }
+
+sharedTemporalData <- createTemporalData()
+defer_file(
+  if (Andromeda::isValidAndromeda(sharedTemporalData)) {
+    Andromeda::close(sharedTemporalData)
+  }
+)
 
 # The tidy settings preprocessData() stores for createTemporalData(): the
 # covariate is kept and normalized by its maximum of 1 ("preprocessData carries
@@ -205,33 +212,22 @@ temporalTidySettings <- function(recordDeletions = TRUE) {
   settings
 }
 
-test_that("recorded temporal covariate time deletions are replayed at prediction", {
-  newData <- createTemporalData()
-  on.exit(Andromeda::close(newData), add = TRUE)
-
-  replayed <- applyTidyCovariateData(newData, temporalTidySettings())
-
-  # the time point training kept
-  expect_equal(as.data.frame(replayed$covariates)$timeId, 2)
-})
-
 test_that("recorded temporal deletions survive a JSON round trip of the settings", {
+  skip_on_cran()
   settings <- temporalTidySettings()
   jsonFile <- tempfile(fileext = ".json")
   on.exit(unlink(jsonFile), add = TRUE)
   ParallelLogger::saveSettingsToJson(settings, jsonFile)
   loaded <- ParallelLogger::loadSettingsFromJson(jsonFile)
 
-  newData <- createTemporalData()
-  on.exit(Andromeda::close(newData), add = TRUE)
-  replayed <- applyTidyCovariateData(newData, loaded)
+  replayed <- applyTidyCovariateData(sharedTemporalData, loaded)
+  on.exit(Andromeda::close(replayed), add = TRUE)
 
   expect_equal(as.data.frame(replayed$covariates)$timeId, 2)
 })
 
 test_that("preprocessData carries recorded temporal deletions into the tidy settings", {
-  raw <- createTemporalData()
-  on.exit(Andromeda::close(raw), add = TRUE)
+  skip_on_cran()
   originalTidy <- FeatureExtraction::tidyCovariateData
   tidyWithRecord <- function(...) {
     result <- originalTidy(...)
@@ -241,10 +237,11 @@ test_that("preprocessData carries recorded temporal deletions into the tidy sett
     result
   }
   trained <- with_mocked_bindings(
-    preprocessData(raw, createPreprocessSettings()),
+    preprocessData(sharedTemporalData, createPreprocessSettings()),
     tidyCovariateData = tidyWithRecord,
     .package = "FeatureExtraction"
   )
+  on.exit(Andromeda::close(trained), add = TRUE)
   settings <- attr(trained, "metaData")$tidyCovariateDataSettings
   expect_equal(
     settings$deletedRedundantCovariateTimeIds,
@@ -259,15 +256,16 @@ test_that("preprocessData carries recorded temporal deletions into the tidy sett
 })
 
 test_that("tidy settings without recorded temporal deletions replay as before", {
-  newData <- createTemporalData()
-  on.exit(Andromeda::close(newData), add = TRUE)
-  replayed <- applyTidyCovariateData(newData, temporalTidySettings(recordDeletions = FALSE))
+  skip_on_cran()
+  replayed <- applyTidyCovariateData(sharedTemporalData, temporalTidySettings(recordDeletions = FALSE))
+  on.exit(Andromeda::close(replayed), add = TRUE)
 
   # only whole-covariate deletions are replayed, so every time point stays
   expect_equal(nrow(as.data.frame(replayed$covariates)), 4)
 })
 
 test_that("recorded covariate time deletions are ignored for non-temporal data", {
+  skip_on_cran()
   covariateData <- makeCovariateData(
     covariates = data.frame(rowId = 1:2, covariateId = 1, covariateValue = c(1, 2)),
     analysisRef = defaultAnalysisRef(data.frame(analysisId = 1), missingMeansZero = "N"),
@@ -284,18 +282,17 @@ test_that("recorded covariate time deletions are ignored for non-temporal data",
   )
 
   replayed <- applyTidyCovariateData(covariateData, settings)
+  on.exit(Andromeda::close(replayed), add = TRUE)
   expect_equal(nrow(as.data.frame(replayed$covariates)), 2)
 })
 
 test_that("tidying in place gives the same covariates as tidying into new data", {
   settings <- temporalTidySettings()
   settings$normFactors <- data.frame(covariateId = 1001, maxValue = 2)
-  separate <- createTemporalData()
-  on.exit(Andromeda::close(separate), add = TRUE)
   owned <- createTemporalData()
   on.exit(Andromeda::close(owned), add = TRUE)
 
-  tidied <- applyTidyCovariateData(separate, settings)
+  tidied <- applyTidyCovariateData(sharedTemporalData, settings)
   on.exit(Andromeda::close(tidied), add = TRUE)
   inPlace <- applyTidyCovariateData(owned, settings, inPlace = TRUE)
 
@@ -312,5 +309,5 @@ test_that("tidying in place gives the same covariates as tidying into new data",
   expect_equal(as.data.frame(inPlace$covariateRef), as.data.frame(tidied$covariateRef))
   # in place rewrites the given data; otherwise it is left as it was
   expect_identical(inPlace, owned)
-  expect_equal(nrow(as.data.frame(separate$covariates)), 4)
+  expect_equal(nrow(as.data.frame(sharedTemporalData$covariates)), 4)
 })

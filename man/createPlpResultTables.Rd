@@ -45,23 +45,26 @@ This function executes a large set of SQL statements to create tables that can s
 This function can be used to create (or delete) PatientLevelPrediction result tables
 }
 \examples{
-\dontshow{if (rlang::is_installed("RSQLite")) withAutoprint(\{ # examplesIf}
-# create a sqlite database with the PatientLevelPrediction result tables
-connectionDetails <- DatabaseConnector::createConnectionDetails(
-  dbms = "sqlite",
-  server = file.path(tempdir(), "test.sqlite"))
-createPlpResultTables(connectionDetails = connectionDetails,
-                      targetDialect = "sqlite",
-                      resultSchema = "main",
-                      tablePrefix = "plp_")
-# delete the tables
-createPlpResultTables(connectionDetails = connectionDetails,
-                      targetDialect = "sqlite",
-                      resultSchema = "main",
-                      deleteTables = TRUE,
-                      createTables = FALSE,
-                      tablePrefix = "plp_")
-# clean up the database file
-unlink(file.path(tempdir(), "test.sqlite"))
-\dontshow{\}) # examplesIf}
+\donttest{
+if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager")) {
+  # create a sqlite database with the PatientLevelPrediction result tables
+  dbFile <- tempfile(fileext = ".sqlite")
+  connectionDetails <- DatabaseConnector::createConnectionDetails(
+    dbms = "sqlite",
+    server = dbFile)
+  createPlpResultTables(connectionDetails = connectionDetails,
+                        targetDialect = "sqlite",
+                        resultSchema = "main",
+                        tablePrefix = "plp_")
+  # delete the tables
+  createPlpResultTables(connectionDetails = connectionDetails,
+                        targetDialect = "sqlite",
+                        resultSchema = "main",
+                        deleteTables = TRUE,
+                        createTables = FALSE,
+                        tablePrefix = "plp_")
+  # clean up the database file
+  unlink(dbFile)
+}
+}
 }

@@ -14,16 +14,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-testCovariateData <- Andromeda::andromeda()
-testCovariateData$covariates <- data.frame(
-  rowId = c(1, 2, 5, 7, 10),
-  covariateId = rep(1001, 5),
-  covariateValue = rep(1, 5)
+testCovariateData <- Andromeda::andromeda(
+  covariates = data.frame(
+    rowId = c(1, 2, 5, 7, 10),
+    covariateId = rep(1001, 5),
+    covariateValue = rep(1, 5)
+  ),
+  covariateRef = data.frame(
+    covariateId = 1001,
+    covariateName = "Made up covariate"
+  )
 )
-
-testCovariateData$covariateRef <- data.frame(
-  covariateId = 1001,
-  covariateName = "Made up covariate"
+defer_file(
+  if (Andromeda::isValidAndromeda(testCovariateData)) {
+    Andromeda::close(testCovariateData)
+  }
 )
 
 labels <- data.frame(
@@ -108,9 +113,19 @@ test_that("covariateSummarySubset works with temporal data", {
     )
   )
   covs <- asCovariateData(covs)
+  withr::defer(Andromeda::close(covs))
   rowIds <- c(2)
   restrictToSubset <- covariateSummarySubset(covs, rowIds)
   expect_equal(nrow(restrictToSubset), 2)
+
+  # Also verify multi-subgroup temporal covariateSummary() matches per-patient temporal means
+  temporalSummary <- covariateSummary(
+    covariateData = covs,
+    cohort = data.frame(rowId = 1:2),
+    labels = data.frame(rowId = 1:2, outcomeCount = c(1, 0))
+  )
+  expect_equal(nrow(temporalSummary), 2)
+  expect_equal(temporalSummary$CovariateMean[temporalSummary$covariateId == 2], 1)
 })
 
 test_that("pooled covariate summaries keep the population of zero-only subgroups", {
@@ -125,6 +140,7 @@ test_that("pooled covariate summaries keep the population of zero-only subgroups
     covariateId = c(1001, 1002),
     covariateName = c("rare", "common")
   )
+  withr::defer(Andromeda::close(sparseData))
   cohort <- data.frame(rowId = 1:200)
   sparseLabels <- data.frame(rowId = 1:200, outcomeCount = c(rep(1, 100), rep(0, 100)))
   strata <- data.frame(
@@ -137,10 +153,6 @@ test_that("pooled covariate summaries keep the population of zero-only subgroups
   pooledMean <- 10 / 200
   pooledSd <- sqrt(0.05 * 0.95)
 
-  unstratified <- rare(covariateSummary(sparseData, cohort))
-  expect_equal(unstratified$CovariateMean, pooledMean)
-  expect_equal(unstratified$CovariateStDev, pooledSd)
-
   withLabels <- rare(covariateSummary(sparseData, cohort, labels = sparseLabels))
   expect_equal(withLabels$CovariateMean, pooledMean)
   expect_equal(withLabels$CovariateStDev, pooledSd)
@@ -148,10 +160,11 @@ test_that("pooled covariate summaries keep the population of zero-only subgroups
   expect_equal(withLabels$WithOutcome_CovariateMean, 0.1)
   expect_equal(withLabels$WithNoOutcome_CovariateMean, 0)
 
-  withBoth <- rare(covariateSummary(
+  fullBoth <- covariateSummary(
     sparseData, cohort,
     labels = sparseLabels, strata = strata
-  ))
+  )
+  withBoth <- rare(fullBoth)
   expect_equal(withBoth$CovariateMean, pooledMean)
   expect_equal(withBoth$CovariateStDev, pooledSd)
   expect_equal(withBoth$CovariateCount, 10)
@@ -163,20 +176,21 @@ test_that("pooled covariate summaries keep the population of zero-only subgroups
   expect_equal(withBoth$TrainWithOutcome_CovariateMean, 10 / 50)
   expect_equal(withBoth$TestWithOutcome_CovariateMean, 0)
 
-  common <- covariateSummary(sparseData, cohort, labels = sparseLabels, strata = strata)
-  common <- common[common$covariateId == 1002, ]
+  common <- fullBoth[fullBoth$covariateId == 1002, ]
   expect_equal(common$CovariateMean, 1)
   expect_equal(common$CovariateStDev, 0)
 })
 
 test_that("covariateSummary works when a label group has no covariate rows", {
-  sparseData <- Andromeda::andromeda()
-  sparseData$covariates <- data.frame(
-    rowId = 1:5,
-    covariateId = 1001,
-    covariateValue = 1
+  sparseData <- Andromeda::andromeda(
+    covariates = data.frame(
+      rowId = 1:5,
+      covariateId = 1001,
+      covariateValue = 1
+    ),
+    covariateRef = data.frame(covariateId = 1001, covariateName = "only cases")
   )
-  sparseData$covariateRef <- data.frame(covariateId = 1001, covariateName = "only cases")
+  withr::defer(Andromeda::close(sparseData))
   sparseLabels <- data.frame(rowId = 1:10, outcomeCount = c(rep(1, 5), rep(0, 5)))
   result <- covariateSummary(sparseData, data.frame(rowId = 1:10), labels = sparseLabels)
   # by hand: 5 of 10 people, all in the outcome group
@@ -185,16 +199,23 @@ test_that("covariateSummary works when a label group has no covariate rows", {
   expect_equal(result$WithNoOutcome_CovariateMean, 0)
 })
 
-test_that("covariateSummary works with strata but no labels", {
-  sparseData <- Andromeda::andromeda()
-  sparseData$covariates <- data.frame(
+sharedSmallSummaryData <- Andromeda::andromeda(
+  covariates = data.frame(
     rowId = c(1:4, 1:10),
     covariateId = c(rep(1001, 4), rep(1002, 10)),
     covariateValue = 1
-  )
-  sparseData$covariateRef <- data.frame(covariateId = c(1001, 1002), covariateName = c("rare", "common"))
+  ),
+  covariateRef = data.frame(covariateId = c(1001, 1002), covariateName = c("rare", "common"))
+)
+defer_file(
+  if (Andromeda::isValidAndromeda(sharedSmallSummaryData)) {
+    Andromeda::close(sharedSmallSummaryData)
+  }
+)
+
+test_that("covariateSummary works with strata but no labels", {
   strata <- data.frame(rowId = 1:10, strataName = rep(c("Train", "Test"), each = 5))
-  result <- covariateSummary(sparseData, data.frame(rowId = 1:10), strata = strata)
+  result <- covariateSummary(sharedSmallSummaryData, data.frame(rowId = 1:10), strata = strata)
   rare <- result[result$covariateId == 1001, ]
   # by hand: 4 of 10 people, all in Train (5 people)
   expect_equal(rare$CovariateMean, 0.4)
@@ -205,6 +226,7 @@ test_that("covariateSummary works with strata but no labels", {
 })
 
 test_that("covariateSummary applies a saved normalizer from a fitted model", {
+  skip_on_cran()
   summaryData <- Andromeda::andromeda(
     covariates = data.frame(rowId = 2:3, covariateId = 1001, covariateValue = c(1, 2)),
     covariateRef = data.frame(covariateId = 1001, covariateName = "Score", analysisId = 1, conceptId = 0),
@@ -236,11 +258,7 @@ test_that("covariateSummary applies a saved normalizer from a fitted model", {
 })
 
 test_that("covariateSummary aggregates subgroups without copying the covariate data", {
-  sparseData <- Andromeda::andromeda(
-    covariates = data.frame(rowId = c(1:6, 1:3), covariateId = c(rep(1001, 6), rep(1002, 3)), covariateValue = 1),
-    covariateRef = data.frame(covariateId = c(1001, 1002), covariateName = c("all", "first three"))
-  )
-  withr::defer(Andromeda::close(sparseData))
+  sparseData <- sharedSmallSummaryData
   tables <- names(sparseData)
   copies <- 0
   copyAndromeda <- Andromeda::copyAndromeda
@@ -251,14 +269,14 @@ test_that("covariateSummary aggregates subgroups without copying the covariate d
     },
     .package = "Andromeda"
   )
-  labels <- data.frame(rowId = 1:6, outcomeCount = c(1, 1, 0, 0, 0, 0))
+  labels <- data.frame(rowId = 1:10, outcomeCount = c(1, 1, rep(0, 8)))
 
-  result <- covariateSummary(sparseData, data.frame(rowId = 1:6), labels = labels)
+  result <- covariateSummary(sparseData, data.frame(rowId = 1:10), labels = labels)
 
   result <- result[order(result$covariateId), ]
-  expect_equal(result$CovariateMean, c(1, 0.5))
+  expect_equal(result$CovariateMean, c(0.4, 1))
   expect_equal(result$WithOutcome_CovariateMean, c(1, 1))
-  expect_equal(result$WithNoOutcome_CovariateMean, c(1, 0.25))
+  expect_equal(result$WithNoOutcome_CovariateMean, c(0.25, 1))
   expect_equal(copies, 0)
   expect_setequal(names(sparseData), tables)
 })

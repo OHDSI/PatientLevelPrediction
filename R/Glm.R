@@ -178,17 +178,20 @@ predictGlm <- function(plpModel, data, cohort) {
 
   ParallelLogger::logInfo("predict risk probabilities using predictGlm")
 
-  data$covariateData$coefficients <- plpModel$model$coefficients
-  on.exit(data$covariateData$coefficients <- NULL)
-
-  prediction <- data$covariateData$covariates %>%
-    dplyr::inner_join(data$covariateData$coefficients, by = "covariateId") %>%
-    dplyr::mutate(values = .data$covariateValue * .data$coefficient) %>%
-    dplyr::group_by(.data$rowId) %>%
-    dplyr::summarise(value = sum(.data$values, na.rm = TRUE)) %>%
-    dplyr::select("rowId", "value")
-
-  prediction <- as.data.frame(prediction)
+  prediction <- withTempAndromedaTable(
+    data$covariateData,
+    "coef",
+    plpModel$model$coefficients,
+    function(coefTbl) {
+      data$covariateData$covariates %>%
+        dplyr::inner_join(coefTbl, by = "covariateId") %>%
+        dplyr::mutate(values = .data$covariateValue * .data$coefficient) %>%
+        dplyr::group_by(.data$rowId) %>%
+        dplyr::summarise(value = sum(.data$values, na.rm = TRUE)) %>%
+        dplyr::select("rowId", "value") %>%
+        as.data.frame()
+    }
+  )
   prediction <- merge(cohort, prediction, by = "rowId", all.x = TRUE, fill = 0)
   prediction$value[is.na(prediction$value)] <- 0
   prediction$value <- prediction$value + plpModel$model$intercept

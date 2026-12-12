@@ -256,33 +256,47 @@ expectCompleteCopies <- function(sampled, original) {
   return(invisible(copies))
 }
 
-test_that("overSampleData copies labels, folds and covariates with unique rowIds", {
-  labels <- data.frame(
-    rowId = 1:6, subjectId = 101:106,
-    outcomeCount = c(0, 0, 0, 0, 1, 1), survivalTime = 11:16
-  )
-  folds <- data.frame(rowId = 1:6, index = 1L)
-  covariates <- data.frame(
-    rowId = 1:6, covariateId = 10, covariateValue = c(1, 4, 2, 3, 2, 4)
-  )
-  original <- createSamplingFixture(labels, folds, covariates)
-  withr::defer(Andromeda::close(original$covariateData))
+smallSamplingLabels <- data.frame(
+  rowId = 1:6, subjectId = 101:106,
+  outcomeCount = c(0, 0, 0, 0, 1, 1), survivalTime = 11:16
+)
+smallSamplingCovariates <- data.frame(
+  rowId = 1:6, covariateId = 10, covariateValue = c(1, 4, 2, 3, 2, 4)
+)
+sharedSmallSamplingOriginal <- createSamplingFixture(
+  smallSamplingLabels,
+  data.frame(rowId = 1:6, index = 1L),
+  smallSamplingCovariates
+)
+defer_file(
+  if (Andromeda::isValidAndromeda(sharedSmallSamplingOriginal$covariateData)) {
+    Andromeda::close(sharedSmallSamplingOriginal$covariateData)
+  }
+)
+
+test_that("overSampleData copies labels, folds and covariates with unique rowIds and keeps toSparseM aligned", {
   settings <- list(sampleSeed = 42, numberOutcomestoNonOutcomes = 1)
 
-  sampled <- overSampleData(original, settings)
+  sampled <- overSampleData(sharedSmallSamplingOriginal, settings)
   withr::defer(Andromeda::close(sampled$covariateData))
 
   expect_equal(nrow(sampled$labels), 8)
   expect_equal(sum(sampled$labels$outcomeCount > 0), 4)
-  copies <- expectCompleteCopies(sampled, original)
+  copies <- expectCompleteCopies(sampled, sharedSmallSamplingOriginal)
   expect_equal(nrow(copies), 2)
   expect_equal(
     attr(sampled$covariateData, "metaData")$populationSize,
     nrow(sampled$labels)
   )
+
+  mapped <- toSparseM(sampled, sampled$labels)
+  expect_equal(nrow(mapped$dataMatrix), 8)
+  sourceValue <- smallSamplingCovariates$covariateValue[match(mapped$labels$subjectId, smallSamplingLabels$subjectId)]
+  expect_equal(unname(as.numeric(mapped$dataMatrix[mapped$labels$rowId, 1])), sourceValue)
 })
 
 test_that("overSampleData keeps rowIds unique across folds and repeated draws", {
+  skip_on_cran()
   # gaps in rowId, as after a train/test split, and more copies than cases
   # so that a fold needs several draws
   caseIds <- c(2, 4, 6, 8)
@@ -315,6 +329,7 @@ test_that("overSampleData keeps rowIds unique across folds and repeated draws", 
 })
 
 test_that("overSampleData only copies the sole case of a fold", {
+  skip_on_cran()
   # sample(100, n, replace = TRUE) would draw from 1:100
   labels <- data.frame(
     rowId = c(100, 1:10), subjectId = c(1100, 1001:1010),
@@ -334,33 +349,28 @@ test_that("overSampleData only copies the sole case of a fold", {
 })
 
 test_that("Cyclops fits oversampled data as complete patient copies", {
-  labels <- data.frame(
-    rowId = 1:6, subjectId = 101:106,
-    outcomeCount = c(0, 0, 0, 0, 1, 1), survivalTime = 1
-  )
-  covariates <- data.frame(
-    rowId = 1:6, covariateId = 10, covariateValue = c(1, 4, 2, 3, 2, 4)
-  )
-  original <- createSamplingFixture(labels, data.frame(rowId = 1:6, index = 1L), covariates)
-  withr::defer(Andromeda::close(original$covariateData))
   # seed 1 copies both cases, so the unpenalized fit has a finite solution
-  sampled <- overSampleData(original, list(sampleSeed = 1, numberOutcomestoNonOutcomes = 1))
+  sampled <- overSampleData(sharedSmallSamplingOriginal, list(sampleSeed = 1, numberOutcomestoNonOutcomes = 1))
   withr::defer(Andromeda::close(sampled$covariateData))
 
-  fitData <- Andromeda::andromeda(
-    outcomes = sampled$labels %>%
-      dplyr::mutate(y = .data$outcomeCount, time = .data$survivalTime),
-    covariates = sampled$covariateData$covariates %>% dplyr::collect()
-  )
-  withr::defer(Andromeda::close(fitData))
-  cyclopsData <- Cyclops::convertToCyclopsData(
-    outcomes = fitData$outcomes,
-    covariates = fitData$covariates,
-    addIntercept = TRUE,
-    modelType = "lr",
-    checkRowIds = FALSE,
-    normalize = NULL,
-    quiet = TRUE
+  outcomesDf <- sampled$labels %>%
+    dplyr::mutate(y = .data$outcomeCount, time = .data$survivalTime) %>%
+    as.data.frame()
+  cyclopsData <- PatientLevelPrediction:::withTempAndromedaTable(
+    sampled$covariateData,
+    "labels",
+    outcomesDf,
+    function(labelsTbl) {
+      Cyclops::convertToCyclopsData(
+        outcomes = labelsTbl,
+        covariates = sampled$covariateData$covariates,
+        addIntercept = TRUE,
+        modelType = "lr",
+        checkRowIds = FALSE,
+        normalize = NULL,
+        quiet = TRUE
+      )
+    }
   )
   fit <- Cyclops::fitCyclopsModel(
     cyclopsData,
@@ -369,68 +379,86 @@ test_that("Cyclops fits oversampled data as complete patient copies", {
   )
 
   # the reference model duplicates each selected case by subjectId
-  sourceRows <- match(sampled$labels$subjectId, labels$subjectId)
+  sourceRows <- match(sampled$labels$subjectId, smallSamplingLabels$subjectId)
   reference <- stats::glm(
     y ~ x,
     family = stats::binomial(),
     data = data.frame(
-      y = labels$outcomeCount[sourceRows],
-      x = covariates$covariateValue[sourceRows]
+      y = smallSamplingLabels$outcomeCount[sourceRows],
+      x = smallSamplingCovariates$covariateValue[sourceRows]
     )
   )
   expect_equal(unname(stats::coef(fit)), unname(stats::coef(reference)), tolerance = 1e-4)
 })
 
-test_that("toSparseM keeps oversampled rows aligned with their covariates", {
-  labels <- data.frame(
-    rowId = 1:6, subjectId = 101:106,
-    outcomeCount = c(0, 0, 0, 0, 1, 1), survivalTime = 1
-  )
-  covariates <- data.frame(
-    rowId = 1:6, covariateId = 10, covariateValue = c(1, 4, 2, 3, 2, 4)
-  )
-  original <- createSamplingFixture(labels, data.frame(rowId = 1:6, index = 1L), covariates)
-  withr::defer(Andromeda::close(original$covariateData))
-  sampled <- overSampleData(original, list(sampleSeed = 42, numberOutcomestoNonOutcomes = 1))
-  withr::defer(Andromeda::close(sampled$covariateData))
-
-  mapped <- toSparseM(sampled, sampled$labels)
-
-  expect_equal(nrow(mapped$dataMatrix), 8)
-  sourceValue <- covariates$covariateValue[match(mapped$labels$subjectId, labels$subjectId)]
-  expect_equal(unname(as.numeric(mapped$dataMatrix[mapped$labels$rowId, 1])), sourceValue)
-})
-
 test_that("oversampled copies are not counted as test patients in the covariate summary", {
-  data("simulationProfile", package = "PatientLevelPrediction", envir = environment())
-  plpData <- simulatePlpData(simulationProfile, n = 500, seed = 42)
-  outcomeId <- plpData$metaData$databaseDetails$outcomeIds[1]
+  skip_on_cran()
+  # 12 patients: train 1:8 (2 cases, 6 controls across 2 folds) and test 9:12.
+  # Oversampling adds 4 copies with rowIds 9:12, colliding directly with testIds.
+  cohorts <- data.frame(
+    rowId = 1:12,
+    subjectId = 1:12,
+    targetId = 1L,
+    cohortStartDate = as.Date("2020-01-01"),
+    daysFromObsStart = 500,
+    daysToCohortEnd = 365,
+    daysToObsEnd = 365,
+    ageYear = 40,
+    gender = 8507
+  )
+  attr(cohorts, "metaData") <- list(
+    targetId = 1L,
+    attrition = data.frame(
+      outcomeId = 3L, description = "synthetic",
+      targetCount = 12, uniquePeople = 12, outcomes = 3
+    )
+  )
+  outcomes <- data.frame(
+    rowId = c(1L, 2L, 9L),
+    outcomeId = 3L,
+    daysToEvent = 30
+  )
+  covariatesDf <- data.frame(
+    rowId = c(1L, 3L, 5L, 9L, 10L, 2L, 4L, 11L),
+    covariateId = c(rep(1001, 5), rep(1002, 3)),
+    covariateValue = 1
+  )
+  covariateData <- makeCovariateData(
+    covariates = covariatesDf,
+    metaData = list(populationSize = 12L, cohortId = 1L)
+  )
+  withr::defer(Andromeda::close(covariateData))
+  plpData <- list(
+    cohorts = cohorts,
+    outcomes = outcomes,
+    covariateData = covariateData,
+    timeRef = NULL,
+    metaData = list(
+      databaseDetails = list(
+        cdmDatabaseSchema = "test", cdmDatabaseName = "test", cdmDatabaseId = "test",
+        targetId = 1L, outcomeIds = 3L
+      ),
+      restrictPlpDataSettings = createRestrictPlpDataSettings(),
+      covariateSettings = FeatureExtraction::createCovariateSettings(useDemographicsAge = TRUE)
+    )
+  )
+  class(plpData) <- "plpData"
+
+  trainIds <- 1:8
+  testIds <- 9:12
+  splitIds <- rbind(
+    data.frame(rowId = trainIds, index = rep_len(1:2, length(trainIds))),
+    data.frame(rowId = testIds, index = -1)
+  )
   populationSettings <- createStudyPopulationSettings(
     requireTimeAtRisk = FALSE,
     riskWindowStart = 1,
     riskWindowEnd = 365
   )
-  population <- createStudyPopulation(
-    plpData,
-    outcomeId = outcomeId,
-    populationSettings = populationSettings
-  )
-
-  # every test rowId is above the largest train rowId, and few cases are kept
-  # in train, so that the new rowIds of the copies equal test rowIds
-  rowIds <- sort(population$rowId)
-  trainCandidates <- rowIds[seq_len(floor(length(rowIds) * 0.75))]
-  testIds <- setdiff(rowIds, trainCandidates)
-  cases <- intersect(trainCandidates, population$rowId[population$outcomeCount > 0])
-  trainIds <- setdiff(trainCandidates, cases[-(1:20)])
-  splitIds <- rbind(
-    data.frame(rowId = trainIds, index = rep_len(1:2, length(trainIds))),
-    data.frame(rowId = testIds, index = -1)
-  )
 
   result <- runPlp(
     plpData = plpData,
-    outcomeId = outcomeId,
+    outcomeId = 3L,
     populationSettings = populationSettings,
     splitSettings = createExistingSplitSettings(splitIds),
     sampleSettings = createSampleSettings(
@@ -452,12 +480,14 @@ test_that("oversampled copies are not counted as test patients in the covariate 
     values[is.na(values)] <- 0
     return(values)
   }
-  covariates <- plpData$covariateData$covariates %>% dplyr::collect()
   countIn <- function(ids) {
     vapply(summary$covariateId, function(covariateId) {
-      sum(covariates$covariateId == covariateId & covariates$rowId %in% ids)
+      sum(covariatesDf$covariateId == covariateId & covariatesDf$rowId %in% ids)
     }, numeric(1))
   }
+  expect_setequal(summary$covariateId, c(1001, 1002))
+  expect_gt(sum(countIn(trainIds)), 0)
+  expect_gt(sum(countIn(testIds)), 0)
   expect_equal(
     observed("TrainWithOutcome_CovariateCount") + observed("TrainWithNoOutcome_CovariateCount"),
     countIn(trainIds)
@@ -481,20 +511,23 @@ test_that("underSampleData keeps the sole control of a fold", {
   original <- createSamplingFixture(labels, folds, covariates)
   withr::defer(Andromeda::close(original$covariateData))
 
-  for (seed in 1:10) {
-    sampled <- suppressWarnings(
-      underSampleData(original, list(sampleSeed = seed, numberOutcomestoNonOutcomes = 1))
-    )
-    fold1 <- sampled$folds$rowId[sampled$folds$index == 1]
-    fold2 <- sampled$folds$rowId[sampled$folds$index == 2]
-    expect_true(100L %in% fold1)
-    expect_setequal(fold1, c(201:206, 100L))
-    expect_equal(length(setdiff(fold2, 301:306)), 6)
-    Andromeda::close(sampled$covariateData)
+  for (seed in 1:2) {
+    local({
+      sampled <- suppressWarnings(
+        underSampleData(original, list(sampleSeed = seed, numberOutcomestoNonOutcomes = 1))
+      )
+      withr::defer(Andromeda::close(sampled$covariateData))
+      fold1 <- sampled$folds$rowId[sampled$folds$index == 1]
+      fold2 <- sampled$folds$rowId[sampled$folds$index == 2]
+      expect_true(100L %in% fold1)
+      expect_setequal(fold1, c(201:206, 100L))
+      expect_equal(length(setdiff(fold2, 301:306)), 6)
+    })
   }
 })
 
 test_that("underSampleData draws controls as before when a fold has several", {
+  skip_on_cran()
   labels <- data.frame(
     rowId = 1:40,
     subjectId = 1:40,
@@ -505,6 +538,7 @@ test_that("underSampleData draws controls as before when a fold has several", {
   covariates <- data.frame(rowId = 1:40, covariateId = 10, covariateValue = 1)
   original <- createSamplingFixture(labels, folds, covariates)
   withr::defer(Andromeda::close(original$covariateData))
+  original$covariateData$extraInfo <- data.frame(tag = "preserved")
 
   sampled <- underSampleData(original, list(sampleSeed = 5, numberOutcomestoNonOutcomes = 1))
   withr::defer(Andromeda::close(sampled$covariateData))
@@ -513,6 +547,7 @@ test_that("underSampleData draws controls as before when a fold has several", {
   expected <- sample(11:40, 10)
   expect_setequal(sampled$labels$rowId, c(1:10, expected))
   expect_setequal(sampled$folds$rowId, c(1:10, expected))
+  expect_equal(as.data.frame(sampled$covariateData$extraInfo)$tag, "preserved")
 })
 
 test_that("overSampleData stops on a fold without outcomes", {

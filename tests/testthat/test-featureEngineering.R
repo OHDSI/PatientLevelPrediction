@@ -452,8 +452,19 @@ createSplineData <- function(ageValues = c(20, 80, 40, 60), charlsonValues = c(4
 
 ageSplineSettings <- createSplineSettings(1002, knots = c(20, 50, 80))
 charlsonSplineSettings <- createSplineSettings(1901, knots = c(0, 2, 4))
+sharedReadOnlySplineData <- createSplineData()
+sharedReadOnlyNewSplineData <- createSplineData(c(30, 70), c(2, 1))
+defer_file({
+  if (Andromeda::isValidAndromeda(sharedReadOnlySplineData$covariateData)) {
+    Andromeda::close(sharedReadOnlySplineData$covariateData)
+  }
+  if (Andromeda::isValidAndromeda(sharedReadOnlyNewSplineData$covariateData)) {
+    Andromeda::close(sharedReadOnlyNewSplineData$covariateData)
+  }
+})
 
-test_that("splines for covariates sharing an ID prefix keep separate columns", {
+test_that("splines for covariates sharing an ID prefix keep separate columns and replay after JSON round trip", {
+  skip_on_cran()
   data <- createSplineData()
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
 
@@ -463,55 +474,38 @@ test_that("splines for covariates sharing an ID prefix keep separate columns", {
 
   expect_equal(nrow(ref), 8)
   expect_equal(dplyr::n_distinct(ref$covariateId), 8)
+  # the first spline keeps its established covariate IDs
+  expect_true(all(c(11683, 12683, 13683, 14683) %in% ref$covariateId))
   expect_equal(ncol(sparse$dataMatrix), 8)
   age <- splines::bs(c(20, 80, 40, 60), knots = 50, Boundary.knots = c(20, 80))
   charlson <- splines::bs(c(4, 0, 1, 3), knots = 2, Boundary.knots = c(0, 4))
   expected <- cbind(age, charlson)
   actual <- as.matrix(sparse$dataMatrix)
   expect_equal(unname(actual[order(sparse$labels$originalRowId), ]), unname(expected), ignore_attr = TRUE)
-})
 
-test_that("persisted spline IDs are reused at prediction, including after a JSON round trip", {
-  data <- createSplineData()
-  on.exit(Andromeda::close(data$covariateData), add = TRUE)
-  engineered <- featureEngineer(data, list(ageSplineSettings, charlsonSplineSettings))
-  trainIds <- sort(as.data.frame(engineered$covariateData$covariateRef)$covariateId)
+  trainIds <- sort(ref$covariateId)
   saved <- attr(engineered$covariateData, "metaData")$featureEngineering
-
   jsonFile <- tempfile(fileext = ".json")
   on.exit(unlink(jsonFile), add = TRUE)
   ParallelLogger::saveSettingsToJson(saved, jsonFile)
   loaded <- ParallelLogger::loadSettingsFromJson(jsonFile)
 
-  newData <- createSplineData(c(30, 70), c(2, 1))
-  on.exit(Andromeda::close(newData$covariateData), add = TRUE)
-  replayed <- applyFeatureEngineering(newData, loaded)
+  replayed <- applyFeatureEngineering(sharedReadOnlyNewSplineData, loaded)
+  on.exit(Andromeda::close(replayed$covariateData), add = TRUE)
 
   expect_setequal(as.data.frame(replayed$covariateData$covariateRef)$covariateId, trainIds)
   expect_setequal(unique(as.data.frame(replayed$covariateData$covariates)$covariateId), trainIds)
 })
 
-test_that("a single spline keeps its established covariate IDs", {
-  data <- createSplineData()
-  on.exit(Andromeda::close(data$covariateData), add = TRUE)
-
-  engineered <- featureEngineer(data, ageSplineSettings)
-
-  expect_setequal(
-    as.data.frame(engineered$covariateData$covariateRef)$covariateId,
-    c(1901, 11683, 12683, 13683, 14683)
-  )
-})
-
 test_that("models saved before spline IDs were persisted replay their original IDs", {
-  data <- createSplineData()
-  on.exit(Andromeda::close(data$covariateData), add = TRUE)
+  skip_on_cran()
   legacy <- list(
     funct = "splineCovariates",
     settings = list(featureEngineeringSettings = ageSplineSettings, knots = c(20, 50, 80))
   )
 
-  replayed <- applyFeatureEngineering(data, legacy)
+  replayed <- applyFeatureEngineering(sharedReadOnlySplineData, legacy)
+  on.exit(Andromeda::close(replayed$covariateData), add = TRUE)
 
   expect_setequal(
     as.data.frame(replayed$covariateData$covariateRef)$covariateId,
@@ -529,16 +523,36 @@ test_that("allocateSplineIds avoids collisions and stops when it cannot", {
     allocateSplineIds(1901, 683, 2, c(11683, 12683, 19011683, 19012683)),
     "Cannot create unique"
   )
+
+  # A collision error in splineMap must leave source covariates intact
+  data <- createSplineData()
+  withr::defer(Andromeda::close(data$covariateData))
+  collidingRef <- dplyr::bind_rows(
+    dplyr::collect(data$covariateData$covariateRef),
+    data.frame(
+      covariateId = c(11683, 19011683),
+      covariateName = c("existing1", "existing2"),
+      conceptId = c(0, 0),
+      analysisId = c(683, 683)
+    )
+  )
+  data$covariateData$covariateRef <- collidingRef
+  beforeCovs <- dplyr::collect(data$covariateData$covariates)
+  expect_error(
+    featureEngineer(data, list(charlsonSplineSettings)),
+    "Cannot create unique"
+  )
+  expect_equal(dplyr::collect(data$covariateData$covariates), beforeCovs)
 })
 
-createRareData <- function(nPatients, featureRowIds, rowsPerPatient = 1) {
+createRareData <- function(nPatients, featureRowIds, rowsPerPatient = 1, backgroundN = min(100L, floor(nPatients / 2))) {
   makePlpData(
     labels = zeroLabels(seq_len(nPatients)),
     folds = oneFold(seq_len(nPatients)),
     covariateData = makeCovariateData(
       covariates = data.frame(
-        rowId = c(1:100, rep(featureRowIds, each = rowsPerPatient)),
-        covariateId = c(rep(1, 100), rep(2, length(featureRowIds) * rowsPerPatient)),
+        rowId = c(seq_len(backgroundN), rep(featureRowIds, each = rowsPerPatient)),
+        covariateId = c(rep(1, backgroundN), rep(2, length(featureRowIds) * rowsPerPatient)),
         covariateValue = 1
       ),
       covariateRef = data.frame(
@@ -557,43 +571,47 @@ remainingCovariates <- function(data) {
   sort(unique(as.data.frame(data$covariateData$covariates)$covariateId))
 }
 
-test_that("rare feature removal uses the whole training population as denominator", {
-  data <- createRareData(nPatients = 200, featureRowIds = 1:15)
+test_that("rare feature removal uses whole-population patient counts and keeps above-threshold features", {
+  nPatients <- 200
+  data <- makePlpData(
+    labels = zeroLabels(seq_len(nPatients)),
+    folds = oneFold(seq_len(nPatients)),
+    covariateData = makeCovariateData(
+      covariates = data.frame(
+        # 1: 100/200 = 50% (kept)
+        # 2: 15/200 = 7.5% (removed; would be 15% if denominator were only patients with covariates)
+        # 3: 12/200 = 6% patients, 24 rows (removed; proves patient count, not row count)
+        # 4: 25/200 = 12.5% (kept; above threshold)
+        rowId = c(1:100, 1:15, rep(1:12, each = 2), 1:25),
+        covariateId = c(rep(1, 100), rep(2, 15), rep(3, 24), rep(4, 25)),
+        covariateValue = 1
+      ),
+      covariateRef = data.frame(
+        covariateId = 1:4,
+        covariateName = c("background", "belowPopDenom", "manyRowsFewPatients", "aboveThreshold"),
+        analysisId = 1,
+        conceptId = 0
+      ),
+      analysisRef = data.frame(analysisId = 1, analysisName = "binary features"),
+      metaData = list(populationSize = nPatients)
+    )
+  )
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
 
   result <- removeRareFeatures(data, createRareFeatureRemover(threshold = 0.1))
 
-  # 15 of 200 patients is 7.5%, below the 10% threshold
-  expect_equal(remainingCovariates(result), 1)
+  expect_equal(remainingCovariates(result), c(1, 4))
   expect_equal(nrow(result$labels), 200)
 })
 
-test_that("rare feature removal counts patients, not rows", {
-  data <- createRareData(nPatients = 100, featureRowIds = 1:5, rowsPerPatient = 2)
-  on.exit(Andromeda::close(data$covariateData), add = TRUE)
-
-  result <- removeRareFeatures(data, createRareFeatureRemover(threshold = 0.08))
-
-  # 5 of 100 patients is 5%, even though the feature has 10 rows
-  expect_equal(remainingCovariates(result), 1)
-})
-
-test_that("rare feature removal keeps features above the threshold", {
-  data <- createRareData(nPatients = 100, featureRowIds = 1:15)
-  on.exit(Andromeda::close(data$covariateData), add = TRUE)
-
-  result <- removeRareFeatures(data, createRareFeatureRemover(threshold = 0.1))
-
-  expect_equal(remainingCovariates(result), c(1, 2))
-})
-
 test_that("saved rare feature removal replays on plpData without labels", {
-  data <- createRareData(nPatients = 100, featureRowIds = 1:15)
+  skip_on_cran()
+  data <- createRareData(nPatients = 20, featureRowIds = 1:3)
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
   remover <- createRareFeatureRemover(threshold = 0.1)
   attr(remover, "rareFeatures") <- 2
   plpData <- structure(
-    list(cohorts = data.frame(rowId = 1:100), outcomes = data.frame(), covariateData = data$covariateData),
+    list(cohorts = data.frame(rowId = 1:20), outcomes = data.frame(), covariateData = data$covariateData),
     class = "plpData"
   )
 
@@ -611,42 +629,27 @@ stepFunctions <- function(steps) {
   vapply(steps, function(step) step$funct, character(1))
 }
 
-test_that("training steps change the training data in place and record one entry per step", {
-  data <- createSplineData()
-  on.exit(Andromeda::close(data$covariateData), add = TRUE)
-
-  engineered <- featureEngineer(
-    data,
-    list(ageSplineSettings, createNormalizer("minmax"), charlsonSplineSettings)
-  )
-
-  steps <- attr(engineered$covariateData, "metaData")$featureEngineering
-  expect_null(names(steps))
-  expect_equal(
-    stepFunctions(steps),
-    c("splineCovariates", "minMaxNormalize", "splineCovariates")
-  )
-  # training makes no copy: the training data itself was changed
-  expect_equal(covariateValues(data), covariateValues(engineered))
-})
-
-test_that("a saved model with several kinds of steps replays all of them on a copy", {
+test_that("multi-step training mutates in place, records steps in order, and replays on a copy", {
   data <- createSplineData()
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
   engineered <- featureEngineer(data, list(ageSplineSettings, createNormalizer("minmax")))
   saved <- attr(engineered$covariateData, "metaData")$featureEngineering
+
+  expect_null(names(saved))
+  expect_equal(stepFunctions(saved), c("splineCovariates", "minMaxNormalize"))
+  # training makes no copy: the training data itself was changed
+  expect_equal(covariateValues(data), covariateValues(engineered))
 
   jsonFile <- tempfile(fileext = ".json")
   on.exit(unlink(jsonFile), add = TRUE)
   saveSettingsToJsonFullPrecision(list(featureEngineering = saved), jsonFile)
   loaded <- ParallelLogger::loadSettingsFromJson(jsonFile)$featureEngineering
 
-  newData <- createSplineData(c(30, 70), c(2, 1))
-  on.exit(Andromeda::close(newData$covariateData), add = TRUE)
-  before <- covariateValues(newData)
-  replayed <- applyFeatureEngineering(newData, loaded)
+  before <- covariateValues(sharedReadOnlyNewSplineData)
+  replayed <- applyFeatureEngineering(sharedReadOnlyNewSplineData, loaded)
+  on.exit(Andromeda::close(replayed$covariateData), add = TRUE)
 
-  expect_equal(covariateValues(newData), before)
+  expect_equal(covariateValues(sharedReadOnlyNewSplineData), before)
   values <- covariateValues(replayed)
   # the spline replaced age, and the normalizer scaled Charlson with the training range 0-4
   expect_false(1002 %in% values$covariateId)
@@ -706,6 +709,7 @@ test_that("recordFeatureEngineeringStep appends after steps saved in older forma
 })
 
 test_that("a custom step written as in the vignette is applied at prediction", {
+  skip_on_cran()
   # the implement function from vignette("AddingCustomFeatureEngineering")
   assign(
     "implementCapCovariate",
@@ -756,6 +760,7 @@ test_that("a custom step written as in the vignette is applied at prediction", {
   newData <- createSplineData(ageValues = c(30, 90), charlsonValues = c(1, 2))
   on.exit(Andromeda::close(newData$covariateData), add = TRUE)
   replayed <- applyFeatureEngineering(newData, loaded)
+  on.exit(Andromeda::close(replayed$covariateData), add = TRUE)
   newAges <- covariateValues(replayed) %>% dplyr::filter(.data$covariateId == 1002)
   expect_equal(newAges$covariateValue, c(30, 50))
   # the shared data is unchanged
@@ -764,6 +769,7 @@ test_that("a custom step written as in the vignette is applied at prediction", {
 })
 
 test_that("an old-style custom step recorded with listAppend() is applied in any order", {
+  skip_on_cran()
   # adds a constant covariate and records itself as the earlier vignette showed
   assign(
     "implementAddConstantOldStyle",
@@ -785,7 +791,7 @@ test_that("an old-style custom step recorded with listAppend() is applied in any
   oldStyle <- structure(list(), fun = "implementAddConstantOldStyle", class = "featureEngineeringSettings")
 
   for (order in list(c("builtIn", "oldStyle"), c("oldStyle", "builtIn"))) {
-    settings <- list(builtIn = createNormalizer("minmax"), oldStyle = oldStyle)[order]
+    settings <- list(builtIn = ageSplineSettings, oldStyle = oldStyle)[order]
     data <- createSplineData()
     engineered <- featureEngineer(data, unname(settings))
     saved <- attr(engineered$covariateData, "metaData")$featureEngineering
@@ -795,24 +801,26 @@ test_that("an old-style custom step recorded with listAppend() is applied in any
 
     expect_equal(
       stepFunctions(featureEngineeringSteps(loaded)),
-      c(builtIn = "minMaxNormalize", oldStyle = "implementAddConstantOldStyle")[order],
+      c(builtIn = "splineCovariates", oldStyle = "implementAddConstantOldStyle")[order],
       ignore_attr = TRUE
     )
-    newData <- createSplineData(ageValues = c(30, 90), charlsonValues = c(1, 2))
-    replayed <- covariateValues(applyFeatureEngineering(newData, loaded))
-    # both steps ran: the constant was added and age was scaled with the training range 20-80
+    replayedData <- applyFeatureEngineering(sharedReadOnlyNewSplineData, loaded)
+    replayed <- covariateValues(replayedData)
+    # both steps ran: the constant was added and age (1002) was replaced by spline columns
     expect_equal(replayed$rowId[replayed$covariateId == 9999], 1:2)
-    expect_equal(replayed$covariateValue[replayed$covariateId == 1002], c(10, 70) / 60)
+    expect_false(1002 %in% replayed$covariateId)
+    expect_true(all(c(11683, 12683, 13683, 14683) %in% replayed$covariateId))
     Andromeda::close(data$covariateData)
-    Andromeda::close(newData$covariateData)
+    Andromeda::close(replayedData$covariateData)
     unlink(jsonFile)
   }
 })
 
 test_that("a step fitted twice is recorded and replayed twice", {
-  data <- createRareData(nPatients = 200, featureRowIds = 1:15)
+  skip_on_cran()
+  data <- createRareData(nPatients = 20, featureRowIds = 1L)
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
-  # covariate 2 is in 7.5% of patients and covariate 1 in 50%
+  # covariate 2 is in 5% of patients and covariate 1 in 50%
   engineered <- featureEngineer(
     data,
     list(createRareFeatureRemover(threshold = 0.1), createRareFeatureRemover(threshold = 0.6))
@@ -820,9 +828,10 @@ test_that("a step fitted twice is recorded and replayed twice", {
   saved <- attr(engineered$covariateData, "metaData")$featureEngineering
   expect_equal(stepFunctions(saved), c("removeRareFeatures", "removeRareFeatures"))
 
-  newData <- createRareData(nPatients = 200, featureRowIds = 1:15)
+  newData <- createRareData(nPatients = 20, featureRowIds = 1L)
   on.exit(Andromeda::close(newData$covariateData), add = TRUE)
   replayed <- applyFeatureEngineering(newData, saved)
+  on.exit(Andromeda::close(replayed$covariateData), add = TRUE)
   expect_equal(remainingCovariates(replayed), numeric(0))
   expect_equal(remainingCovariates(newData), c(1, 2))
 })
@@ -844,8 +853,6 @@ test_that("covariateSummary replays steps with the population columns and the la
     envir = globalenv()
   )
   on.exit(rm("implementRecordLabelColumns", envir = globalenv()), add = TRUE)
-  data <- createSplineData()
-  on.exit(Andromeda::close(data$covariateData), add = TRUE)
   population <- data.frame(rowId = 1:4, ageYear = c(20, 80, 40, 60), gender = 8507, outcomeCount = c(0, 1, 0, 1))
   steps <- list(list(
     funct = "implementRecordLabelColumns",
@@ -854,7 +861,7 @@ test_that("covariateSummary replays steps with the population columns and the la
 
   # the arguments runPlp() passes
   covariateSummary(
-    covariateData = data$covariateData,
+    covariateData = sharedReadOnlySplineData$covariateData,
     cohort = population %>% dplyr::select(-"outcomeCount"),
     labels = population %>% dplyr::select("rowId", "outcomeCount"),
     featureEngineering = steps
@@ -863,8 +870,8 @@ test_that("covariateSummary replays steps with the population columns and the la
   expect_setequal(seen$labelColumns, c("rowId", "ageYear", "gender", "outcomeCount"))
 })
 
-createStratifiedData <- function(rowIds, ageYear, gender, values, labels = TRUE) {
-  observed <- !is.na(values)
+createStratifiedData <- function(rowIds, ageYear, gender, values, labels = TRUE, keepNa = FALSE) {
+  observed <- if (keepNa) rep(TRUE, length(values)) else !is.na(values)
   people <- data.frame(rowId = rowIds, ageYear = ageYear, gender = gender)
   makePlpData(
     labels = if (labels) cbind(people, outcomeCount = 0),
@@ -925,6 +932,7 @@ test_that("stratified imputation runs in training and is applied at prediction",
   )
   on.exit(Andromeda::close(newData$covariateData), add = TRUE)
   replayed <- applyFeatureEngineering(newData, loaded)
+  on.exit(Andromeda::close(replayed$covariateData), add = TRUE)
 
   # training means by group; patient 13's group has no training values, so it
   # gets the overall training mean (10 + 20 + 40 + 100) / 4
@@ -950,17 +958,16 @@ test_that("stratified imputation settings default to 5-year age groups", {
 })
 
 test_that("stratified imputation imputes stored NA values and uses the overall mean without age", {
+  skip_on_cran()
   settings <- createStratifiedImputationSettings(covariateId = 12101, ageSplits = 50)
   train <- createStratifiedData(
     rowIds = 1:4,
     ageYear = c(30, 30, NA, 60),
     gender = 8507,
-    values = c(10, 20, 30, 70)
+    values = c(10, 20, 30, NA),
+    keepNa = TRUE
   )
   on.exit(Andromeda::close(train$covariateData), add = TRUE)
-  # a stored NA for patient 4
-  train$covariateData$covariates <- train$covariateData$covariates %>%
-    dplyr::mutate(covariateValue = dplyr::if_else(.data$rowId == 4, NA_real_, .data$covariateValue))
 
   engineered <- featureEngineer(train, settings)
 
@@ -976,6 +983,7 @@ test_that("stratified imputation imputes stored NA values and uses the overall m
 })
 
 test_that("stratified imputation without training values warns and replays after a JSON round trip", {
+  skip_on_cran()
   settings <- createStratifiedImputationSettings(covariateId = 12101, ageSplits = 50)
   train <- createStratifiedData(rowIds = 1:3, ageYear = 30, gender = 8507, values = c(NA, NA, NA))
   on.exit(Andromeda::close(train$covariateData), add = TRUE)
@@ -990,6 +998,7 @@ test_that("stratified imputation without training values warns and replays after
   newData <- createStratifiedData(rowIds = 11:12, ageYear = 30, gender = 8507, values = c(NA, 5), labels = FALSE)
   on.exit(Andromeda::close(newData$covariateData), add = TRUE)
   replayed <- applyFeatureEngineering(newData, loaded)
+  on.exit(Andromeda::close(replayed$covariateData), add = TRUE)
   expect_equal(labValues(replayed)$rowId, 12)
 })
 

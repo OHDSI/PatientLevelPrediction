@@ -1,5 +1,6 @@
 test_that("appendMissingIndicatorMetadata normalizes IDs before duplicate checks", {
   outputData <- list(covariateData = Andromeda::andromeda())
+  withr::defer(Andromeda::close(outputData$covariateData))
 
   outputData$covariateData$analysisRef <- dplyr::tibble(
     analysisId = "1666 ",
@@ -42,41 +43,25 @@ test_that("appendMissingIndicatorMetadata normalizes IDs before duplicate checks
   expect_equal(nrow(dplyr::collect(updated$covariateData$covariateRef)), 1)
 })
 
-test_that("createMissingIndicatorInfo avoids existing and newly allocated ids", {
+test_that("createMissingIndicatorInfo avoids collisions and keeps default ids otherwise", {
+  ids <- c(10010, 11010, 1001010, 3005010)
   data <- makeImputationFixture(
-    rowIds = 1:2,
+    rowIds = 1:4,
     covariates = data.frame(
-      rowId = 1:2,
-      covariateId = c(10010, 11010),
+      rowId = 1:4,
+      covariateId = ids,
       covariateValue = 1
     ),
-    numericIds = c(10010, 11010),
-    analysisIds = c(10, 10)
+    numericIds = ids,
+    analysisIds = rep(10, 4)
   )
   withr::defer(Andromeda::close(data$covariateData))
 
-  info <- PatientLevelPrediction:::createMissingIndicatorInfo(data, c(10010, 11010))
+  info <- PatientLevelPrediction:::createMissingIndicatorInfo(data, ids)
 
   expect_equal(anyDuplicated(info$map$indicatorCovariateId), 0)
-  expect_false(any(info$map$indicatorCovariateId %in% c(10010, 11010)))
-  expect_equal(nrow(info$covariateRef), 2)
-})
-
-test_that("createMissingIndicatorInfo keeps the default ids when nothing collides", {
-  data <- makeImputationFixture(
-    rowIds = 1:2,
-    covariates = data.frame(
-      rowId = 1:2,
-      covariateId = c(1001010, 3005010),
-      covariateValue = 1
-    ),
-    numericIds = c(1001010, 3005010),
-    analysisIds = c(10, 10)
-  )
-  withr::defer(Andromeda::close(data$covariateData))
-
-  info <- PatientLevelPrediction:::createMissingIndicatorInfo(data, c(1001010, 3005010))
-
+  expect_false(any(info$map$indicatorCovariateId %in% ids))
+  expect_equal(nrow(info$covariateRef), 4)
   expect_equal(
     info$map$indicatorCovariateId[match(c(1001010, 3005010), info$map$sourceCovariateId)],
     c(1002010, 3006010)
@@ -94,6 +79,7 @@ test_that("allocateIndicatorCovariateIds resolves chained collisions", {
 })
 
 test_that("simpleImpute keeps missing indicators separate from colliding covariates", {
+  skip_on_cran()
   train <- makeImputationFixture(
     rowIds = 1:3,
     covariates = data.frame(
@@ -113,14 +99,17 @@ test_that("simpleImpute keeps missing indicators separate from colliding covaria
   )
 
   fitted <- PatientLevelPrediction:::simpleImpute(train, settings, done = FALSE)
-  withr::defer(Andromeda::close(fitted$covariateData))
 
   expect_equal(covariateRowsOf(fitted, 11010)$covariateValue, c(7, 8, 9))
-  sparse <- toSparseM(fitted, fitted$labels)
-  expect_equal(ncol(sparse$dataMatrix), 3)
+  saved <- fittedFeatureEngineeringSettings(fitted, "simpleImpute")
+  indicatorIds <- attr(saved, "missingIndicatorInfo")$map$indicatorCovariateId
+  expect_false(any(indicatorIds %in% c(10010, 11010)))
+  presentIds <- sort(unique(dplyr::pull(fitted$covariateData$covariates, .data$covariateId)))
+  expect_equal(length(presentIds), 3)
 })
 
 test_that("iterativeImpute keeps missing indicators separate from colliding covariates", {
+  skip_on_cran()
   skip_if_not_installed("glmnet")
   x <- 1:20
   train <- makeImputationFixture(

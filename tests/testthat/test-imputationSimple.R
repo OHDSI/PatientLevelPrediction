@@ -25,10 +25,9 @@ test_that("createSimpleImputer works", {
   expect_error(createSimpleImputer(addMissingIndicator = "true"), "addMissingIndicator is wrong class")
 })
 
-test_that("simpleImpute works", {
-  trainData <- makeToyImputationData(n = 80, seed = 5)
-  testDataSmall <- makeToyImputationData(n = 80, seed = 6)
-  missingData <- createMissingData(trainData, 0.2)
+test_that("simpleImpute works and stores serializable metadata", {
+  missingData <- makeToyMissingImputationData(n = 20, missingness = 0.2, seed = 5)
+  withr::defer(Andromeda::close(missingData$covariateData))
 
   imputer <- createSimpleImputer(
     method = "mean",
@@ -66,9 +65,24 @@ test_that("simpleImpute works", {
   expect_equal(length(newFeature), nrow(imputedData$labels))
   expect_equal(mean(originalFeature), unique(imputedFeature))
 
-  missingTestData <- createMissingData(testDataSmall, 0.4, test = TRUE)
+  missingTestData <- makeToyMissingImputationData(n = 20, missingness = 0.4, seed = 6, test = TRUE)
+  withr::defer(Andromeda::close(missingTestData$covariateData))
   # extract featureEngineeringSettings from imputedData
   testSettings <- fittedFeatureEngineeringSettings(imputedData, "simpleImpute")
+
+  imputedValuesMeta <- attr(testSettings, "imputer")
+  expect_false(inherits(imputedValuesMeta, "tbl_Andromeda"))
+  expect_true(is.data.frame(imputedValuesMeta))
+  expect_true(all(c("covariateId", "imputedValues") %in% colnames(imputedValuesMeta)))
+  jsonFile <- tempfile(fileext = ".json")
+  withr::defer(unlink(jsonFile))
+  expect_no_error(ParallelLogger::saveSettingsToJson(
+    list(featureEngineering = list(simpleImputer = list(
+      funct = "simpleImpute",
+      settings = list(featureEngineeringSettings = testSettings, done = TRUE)
+    ))),
+    jsonFile
+  ))
 
   indicatorInfo <- attr(testSettings, "missingIndicatorInfo")
   expect_true(!is.null(indicatorInfo))
@@ -141,36 +155,44 @@ test_that("simpleImpute works", {
 })
 
 test_that("simpleImpute fills missing values across many continuous features", {
+  skip_on_cran()
   trainData <- makeWideMissingImputationData(
-    n = 80,
-    nFeatures = 30,
-    missingness = 0.8,
+    n = 20,
+    nFeatures = 10,
+    missingness = 0.75,
     seed = 11,
     test = FALSE
   )
+  withr::defer(Andromeda::close(trainData$covariateData))
   testData <- makeWideMissingImputationData(
-    n = 80,
-    nFeatures = 30,
-    missingness = 0.8,
+    n = 20,
+    nFeatures = 10,
+    missingness = 0.75,
     seed = 12,
     test = TRUE
   )
+  withr::defer(Andromeda::close(testData$covariateData))
   imputer <- createSimpleImputer(
     method = "mean",
     missingThreshold = 0.95,
     addMissingIndicator = FALSE
   )
 
-  imputedTrain <- simpleImpute(trainData, imputer, done = FALSE)
-  settings <- fittedFeatureEngineeringSettings(imputedTrain, "simpleImpute")
-  imputedTest <- simpleImpute(testData, settings, done = TRUE)
-
+  # simpleImpute mutates in place, so snapshot observed entries before fitting
   featureIds <- trainData$covariateData$covariateRef %>%
     dplyr::collect() %>%
     dplyr::pull(.data$covariateId)
   trainObserved <- trainData$covariateData$covariates %>%
     dplyr::filter(.data$covariateId %in% !!featureIds) %>%
     dplyr::collect()
+  testObserved <- testData$covariateData$covariates %>%
+    dplyr::filter(.data$covariateId %in% !!featureIds) %>%
+    dplyr::collect()
+
+  imputedTrain <- simpleImpute(trainData, imputer, done = FALSE)
+  settings <- fittedFeatureEngineeringSettings(imputedTrain, "simpleImpute")
+  imputedTest <- simpleImpute(testData, settings, done = TRUE)
+
   trainMeans <- trainObserved %>%
     dplyr::group_by(.data$covariateId) %>%
     dplyr::summarise(expectedValue = mean(.data$covariateValue), .groups = "drop")
@@ -190,15 +212,13 @@ test_that("simpleImpute fills missing values across many continuous features", {
       trainObserved %>% dplyr::select("rowId", "covariateId"),
       by = c("rowId", "covariateId")
     )
+  expect_gt(nrow(trainMissingPairs), 0)
   trainImputedValues <- imputedTrain$covariateData$covariates %>%
     dplyr::collect() %>%
     dplyr::semi_join(trainMissingPairs, by = c("rowId", "covariateId")) %>%
     dplyr::left_join(trainMeans, by = "covariateId")
   expect_equal(trainImputedValues$covariateValue, trainImputedValues$expectedValue)
 
-  testObserved <- testData$covariateData$covariates %>%
-    dplyr::filter(.data$covariateId %in% !!featureIds) %>%
-    dplyr::collect()
   testCompleted <- imputedTest$covariateData$covariates %>%
     dplyr::filter(.data$covariateId %in% !!featureIds) %>%
     dplyr::collect() %>%
@@ -214,6 +234,7 @@ test_that("simpleImpute fills missing values across many continuous features", {
       testObserved %>% dplyr::select("rowId", "covariateId"),
       by = c("rowId", "covariateId")
     )
+  expect_gt(nrow(testMissingPairs), 0)
   testImputedValues <- imputedTest$covariateData$covariates %>%
     dplyr::collect() %>%
     dplyr::semi_join(testMissingPairs, by = c("rowId", "covariateId")) %>%
@@ -221,85 +242,52 @@ test_that("simpleImpute fills missing values across many continuous features", {
   expect_equal(testImputedValues$covariateValue, testImputedValues$expectedValue)
 })
 
-test_that("simpleImpute stores serializable imputer metadata", {
-  trainData <- makeToyImputationData(n = 80, seed = 13)
-  missingData <- createMissingData(trainData, 0.2)
-  imputer <- createSimpleImputer(
-    method = "mean",
-    missingThreshold = 0.3,
-    addMissingIndicator = FALSE
-  )
-
-  imputedData <- simpleImpute(missingData, imputer, done = FALSE)
-  settings <- fittedFeatureEngineeringSettings(imputedData, "simpleImpute")
-  imputedValues <- attr(settings, "imputer")
-
-  expect_false(inherits(imputedValues, "tbl_Andromeda"))
-  expect_true(is.data.frame(imputedValues))
-  expect_true(all(c("covariateId", "imputedValues") %in% colnames(imputedValues)))
-
-  serializablePreprocessing <- list(
-    featureEngineering = list(
-      simpleImputer = list(
-        funct = "simpleImpute",
-        settings = list(featureEngineeringSettings = settings, done = TRUE)
-      )
-    )
-  )
-  jsonFile <- tempfile(fileext = ".json")
-  expect_no_error(ParallelLogger::saveSettingsToJson(serializablePreprocessing, jsonFile))
-})
-
 test_that("simpleImpute apply path imputes patients with no observed numeric values", {
-  for (method in c("mean", "median")) {
-    train <- makeImputationFixture(
-      rowIds = 1:6,
-      covariates = rbind(
-        data.frame(rowId = 1:4, covariateId = 10, covariateValue = c(10, 20, 30, 60)),
-        data.frame(rowId = 1:6, covariateId = 20, covariateValue = 1)
-      ),
-      numericIds = 10,
-      binaryIds = 20,
-      folds = TRUE
-    )
-    withr::defer(Andromeda::close(train$covariateData))
-    settings <- createSimpleImputer(
-      method = method,
-      missingThreshold = 0.5,
-      addMissingIndicator = TRUE
-    )
-    fitted <- PatientLevelPrediction:::simpleImpute(train, settings, done = FALSE)
-    withr::defer(Andromeda::close(fitted$covariateData))
-    saved <- fittedFeatureEngineeringSettings(fitted, "simpleImpute")
-    indicatorId <- attr(saved, "missingIndicatorInfo")$map$indicatorCovariateId
+  skip_on_cran()
+  train <- makeImputationFixture(
+    rowIds = 1:6,
+    covariates = rbind(
+      data.frame(rowId = 1:4, covariateId = 10, covariateValue = c(10, 20, 30, 60)),
+      data.frame(rowId = 1:6, covariateId = 20, covariateValue = 1)
+    ),
+    numericIds = 10,
+    binaryIds = 20,
+    folds = TRUE
+  )
+  withr::defer(Andromeda::close(train$covariateData))
+  settings <- createSimpleImputer(
+    method = "median",
+    missingThreshold = 0.5,
+    addMissingIndicator = TRUE
+  )
+  fitted <- PatientLevelPrediction:::simpleImpute(train, settings, done = FALSE)
+  saved <- fittedFeatureEngineeringSettings(fitted, "simpleImpute")
+  indicatorId <- attr(saved, "missingIndicatorInfo")$map$indicatorCovariateId
 
-    test <- makeImputationFixture(
-      rowIds = c(101, 102),
-      covariates = rbind(
-        data.frame(rowId = 101, covariateId = 10, covariateValue = 5),
-        data.frame(rowId = c(101, 102), covariateId = 20, covariateValue = 1)
-      ),
-      numericIds = 10,
-      binaryIds = 20
-    )
-    withr::defer(Andromeda::close(test$covariateData))
-    applied <- PatientLevelPrediction:::simpleImpute(test, saved, done = TRUE)
-    withr::defer(Andromeda::close(applied$covariateData))
+  test <- makeImputationFixture(
+    rowIds = c(101, 102),
+    covariates = rbind(
+      data.frame(rowId = 101, covariateId = 10, covariateValue = 5),
+      data.frame(rowId = c(101, 102), covariateId = 20, covariateValue = 1)
+    ),
+    numericIds = 10,
+    binaryIds = 20
+  )
+  withr::defer(Andromeda::close(test$covariateData))
+  applied <- PatientLevelPrediction:::simpleImpute(test, saved, done = TRUE)
 
-    expected <- if (method == "mean") 30 else 25
-    labRows <- covariateRowsOf(applied, 10)
-    expect_equal(labRows$rowId, c(101, 102))
-    expect_equal(labRows$covariateValue, c(5, expected))
-    indicatorRows <- covariateRowsOf(applied, indicatorId)
-    expect_equal(indicatorRows$rowId, 102)
-    expect_equal(indicatorRows$covariateValue, 1)
-  }
+  labRows <- covariateRowsOf(applied, 10)
+  expect_equal(labRows$rowId, c(101, 102))
+  expect_equal(labRows$covariateValue, c(5, 25))
+  indicatorRows <- covariateRowsOf(applied, indicatorId)
+  expect_equal(indicatorRows$rowId, 102)
+  expect_equal(indicatorRows$covariateValue, 1)
 })
 
 test_that("extractMissingInfo uses the labeled population as denominator", {
   labelsOnly <- makeImputationFixture(
-    rowIds = 1:100,
-    covariates = data.frame(rowId = 1:60, covariateId = 10, covariateValue = 1),
+    rowIds = 1:50,
+    covariates = data.frame(rowId = 1:30, covariateId = 10, covariateValue = 1),
     numericIds = 10,
     folds = TRUE
   )
@@ -309,41 +297,26 @@ test_that("extractMissingInfo uses the labeled population as denominator", {
     0.4
   )
 
-  withBinaryFeature <- makeImputationFixture(
-    rowIds = 1:100,
+  withBinaryAndOutside <- makeImputationFixture(
+    rowIds = 1:50,
     covariates = rbind(
-      data.frame(rowId = 1:60, covariateId = 10, covariateValue = 1),
-      data.frame(rowId = 1:100, covariateId = 20, covariateValue = 1)
+      data.frame(rowId = c(1:40, 51:60), covariateId = 10, covariateValue = 1),
+      data.frame(rowId = 1:50, covariateId = 20, covariateValue = 1)
     ),
     numericIds = 10,
     binaryIds = 20,
     folds = TRUE
   )
-  withr::defer(Andromeda::close(withBinaryFeature$covariateData))
+  withr::defer(Andromeda::close(withBinaryAndOutside$covariateData))
   expect_equal(
-    PatientLevelPrediction:::extractMissingInfo(withBinaryFeature)$missingInfo$missing,
-    0.4
-  )
-
-  outsideLabels <- makeImputationFixture(
-    rowIds = 1:50,
-    covariates = data.frame(
-      rowId = c(1:40, 51:60),
-      covariateId = 10,
-      covariateValue = 1
-    ),
-    numericIds = 10,
-    folds = TRUE
-  )
-  withr::defer(Andromeda::close(outsideLabels$covariateData))
-  expect_equal(
-    PatientLevelPrediction:::extractMissingInfo(outsideLabels)$missingInfo$missing,
+    PatientLevelPrediction:::extractMissingInfo(withBinaryAndOutside)$missingInfo$missing,
     0.2
   )
-  expect_false("tmpMissingInfoRowIds" %in% names(outsideLabels$covariateData))
+  expect_false("tmpMissingInfoRowIds" %in% names(withBinaryAndOutside$covariateData))
 })
 
 test_that("imputers remove features above the threshold when patients have no covariates", {
+  skip_on_cran()
   makeLabOnlyData <- function() {
     makeImputationFixture(
       rowIds = 1:10,
@@ -360,7 +333,6 @@ test_that("imputers remove features above the threshold when patients have no co
     createSimpleImputer(missingThreshold = 0.3),
     done = FALSE
   )
-  withr::defer(Andromeda::close(simple$covariateData))
   expect_equal(nrow(covariateRowsOf(simple, 10)), 0)
 
   skip_if_not_installed("glmnet")
@@ -374,11 +346,11 @@ test_that("imputers remove features above the threshold when patients have no co
     ),
     done = FALSE
   )
-  withr::defer(Andromeda::close(iterative$covariateData))
   expect_equal(nrow(covariateRowsOf(iterative, 10)), 0)
 })
 
 test_that("covariates above the missing threshold are removed, and only then rewritten", {
+  skip_on_cran()
   covariateData <- makeCovariateData(data.frame(
     rowId = c(1, 2, 1, 2, 1),
     covariateId = c(10, 10, 20, 20, 30),

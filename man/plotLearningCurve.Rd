@@ -48,14 +48,15 @@ Create a plot of the learning curve using the object returned
 from \code{createLearningCurve}.
 }
 \examples{
-\dontshow{if (rlang::is_installed("parallel")) withAutoprint(\{ # examplesIf}
-\donttest{ \dontshow{ # takes too long to run }
-data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1800, seed = 42)
-outcomeId <- 3
-modelSettings <- setLassoLogisticRegression(seed=42)
-learningCurve <- createLearningCurve(plpData, outcomeId, modelSettings = modelSettings,
-saveDirectory = file.path(tempdir(), "learningCurve"), parallel = FALSE)
+\dontshow{if (rlang::is_installed("ggplot2")) withAutoprint(\{ # examplesIf}
+\donttest{
+learningCurve <- data.frame(
+  trainFraction = c(0.25, 0.50, 0.75),
+  Train_populationSize = c(250, 500, 750),
+  Train_outcomeCount = c(25, 50, 75),
+  Train_AUROC = c(0.82, 0.79, 0.77),
+  Test_AUROC = c(0.68, 0.72, 0.75)
+)
 plotLearningCurve(learningCurve)
 }
 \dontshow{\}) # examplesIf}

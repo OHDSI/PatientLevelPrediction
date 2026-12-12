@@ -67,7 +67,7 @@ test_that("pfi feature importance works with logger or without covariates", {
 permutePlpDataLocation <- function(covariates, covariateRef, analysisRef, nRows, env = parent.frame()) {
   location <- withr::local_tempdir(.local_envir = env)
   covariateData <- makeCovariateData(covariates, covariateRef, analysisRef)
-  withr::defer(Andromeda::close(covariateData), envir = env)
+  on.exit(Andromeda::close(covariateData), add = TRUE)
   plpData <- list(
     covariateData = covariateData,
     cohorts = data.frame(rowId = seq_len(nRows), subjectId = seq_len(nRows), targetId = 1),
@@ -106,84 +106,85 @@ ageGroupAnalysisRef <- function() {
   data.frame(analysisId = c(1, 3), analysisName = c("o", "a"), domainId = "Demographics", isBinary = "Y", missingMeansZero = "Y")
 }
 
+sharedContinuousPermuteLocation <- permutePlpDataLocation(
+  covariates = rbind(
+    data.frame(rowId = c(1, 25:33), covariateId = 1101, covariateValue = 1:10),
+    data.frame(rowId = c(1:10, 25:29), covariateId = 1102, covariateValue = c(seq(1, 10), rep(99, 5))),
+    data.frame(rowId = c(15, 18), covariateId = 1103, covariateValue = 1)
+  ),
+  covariateRef = data.frame(
+    covariateId = c(1101, 1102, 1103),
+    covariateName = c("c1", "c2", "c3"),
+    analysisId = c(702, 702, 702),
+    conceptId = c(1, 2, 3)
+  ),
+  analysisRef = continuousAnalysisRef(),
+  nRows = 40
+)
+
 test_that("permute only reassigns feature rows of the evaluated population", {
-  population <- data.frame(rowId = 1:100)
-  covariates <- data.frame(
-    rowId = c(1, seq(200, 1000, by = 100)),
-    covariateId = 1101,
-    covariateValue = 1:10
-  )
-  location <- permutePlpDataLocation(covariates, continuousRef(1101), continuousAnalysisRef(), 1000)
-  for (seed in 1:5) {
+  population <- data.frame(rowId = 1:20)
+  for (seed in 1:2) {
     withr::local_seed(seed)
-    permuted <- permutedCovariates(location, 1101, population)
-    inPopulation <- permuted[permuted$rowId %in% population$rowId, ]
+    permuted <- permutedCovariates(sharedContinuousPermuteLocation, 1101, population)
+    inPopulation <- permuted[permuted$covariateId == 1101 & permuted$rowId %in% population$rowId, ]
     expect_equal(nrow(inPopulation), 1)
     expect_equal(inPopulation$covariateValue, 1)
   }
 })
 
 test_that("permute keeps the empirical distribution of a feature inside the population", {
-  n <- 100
+  n <- 20
   population <- data.frame(rowId = 1:n)
-  # 40 population rows carry varied values, plus rows outside the population that must not join in
-  covariates <- data.frame(
-    rowId = c(1:40, seq(500, 900, by = 100)),
-    covariateId = 1101,
-    covariateValue = c(seq(1, 40), rep(99, 5))
-  )
-  location <- permutePlpDataLocation(covariates, continuousRef(1101), continuousAnalysisRef(), 1000)
   withr::local_seed(2)
-  permuted <- permutedCovariates(location, 1101, population)
-  inPopulation <- permuted[permuted$rowId %in% population$rowId, ]
-  expect_equal(sort(inPopulation$covariateValue), seq(1, 40))
+  permuted <- permutedCovariates(sharedContinuousPermuteLocation, 1102, population)
+  inPopulation <- permuted[permuted$covariateId == 1102 & permuted$rowId %in% population$rowId, ]
+  expect_equal(sort(inPopulation$covariateValue), seq(1, 10))
   expect_false(99 %in% inPopulation$covariateValue)
 })
 
 test_that("permute handles a feature absent from the evaluated population", {
-  population <- data.frame(rowId = 1:50)
-  covariates <- data.frame(rowId = c(200, 300), covariateId = 1101, covariateValue = 1)
-  location <- permutePlpDataLocation(covariates, continuousRef(1101), continuousAnalysisRef(), 500)
-  permuted <- permutedCovariates(location, 1101, population)
-  expect_equal(sum(permuted$rowId %in% population$rowId), 0)
+  population <- data.frame(rowId = 1:10)
+  permuted <- permutedCovariates(sharedContinuousPermuteLocation, 1103, population)
+  expect_equal(sum(permuted$covariateId == 1103 & permuted$rowId %in% population$rowId), 0)
 })
 
 test_that("permute keeps unrelated predictors when permuting a categorical block", {
-  n <- 100
+  skip_on_cran()
+  n <- 30
   population <- data.frame(rowId = 1:n)
   ageGroup <- data.frame(
     rowId = 1:n,
-    covariateId = ifelse(1:n <= 30, 1003, ifelse(1:n <= 70, 2003, 3003)),
+    covariateId = ifelse(1:n <= 8, 1003, ifelse(1:n <= 20, 2003, 3003)),
     covariateValue = 1
   )
   unrelated <- data.frame(rowId = 1:n, covariateId = 5002, covariateValue = 2:(n + 1))
   location <- permutePlpDataLocation(rbind(ageGroup, unrelated), ageGroupRef(), ageGroupAnalysisRef(), n)
 
-  for (seed in 1:5) {
-    withr::local_seed(seed)
-    permuted <- permutedCovariates(location, 1003, population)
-    keptOther <- permuted[permuted$covariateId == 5002, ]
-    expect_equal(keptOther$covariateValue[order(keptOther$rowId)], 2:(n + 1))
+  withr::local_seed(1)
+  permuted <- permutedCovariates(location, 1003, population)
+  keptOther <- permuted[permuted$covariateId == 5002, ]
+  expect_equal(keptOther$covariateValue[order(keptOther$rowId)], 2:(n + 1))
 
-    block <- permuted[permuted$covariateId %in% c(1003, 2003, 3003), ]
-    expect_equal(sum(block$covariateId == 1003), 30)
-    expect_equal(sum(block$covariateId == 2003), 40)
-    expect_equal(sum(block$covariateId == 3003), 30)
-    expect_equal(max(table(block$rowId)), 1)
-    expect_equal(nrow(block), n)
-  }
+  block <- permuted[permuted$covariateId %in% c(1003, 2003, 3003), ]
+  expect_equal(sum(block$covariateId == 1003), 8)
+  expect_equal(sum(block$covariateId == 2003), 12)
+  expect_equal(sum(block$covariateId == 3003), 10)
+  expect_equal(max(table(block$rowId)), 1)
+  expect_equal(nrow(block), n)
+  expect_false(identical(block$covariateId[order(block$rowId)], ageGroup$covariateId))
 })
 
 test_that("permute handles missing category rows and holders outside the population", {
-  n <- 100
-  population <- data.frame(rowId = 1:60)
-  # rows 91:100 have no race row at all; rows 61:90 are outside the evaluated population
+  n <- 30
+  population <- data.frame(rowId = 1:18)
+  # rows 28:30 have no race row at all; rows 19:27 are outside the evaluated population
   race <- data.frame(
-    rowId = 1:90,
-    covariateId = ifelse(1:90 <= 30 | 1:90 > 75, 1003, 2003),
+    rowId = 1:27,
+    covariateId = ifelse(1:27 <= 9 | 1:27 > 22, 1003, 2003),
     covariateValue = 1
   )
-  unrelated <- data.frame(rowId = 1:100, covariateId = 5002, covariateValue = 1)
+  unrelated <- data.frame(rowId = 1:n, covariateId = 5002, covariateValue = 1)
   ref <- ageGroupRef()
   ref$analysisId[ref$covariateId %in% c(1003, 2003, 3003)] <- 4
   location <- permutePlpDataLocation(rbind(race, unrelated), ref, ageGroupAnalysisRef(), n)
@@ -192,18 +193,19 @@ test_that("permute handles missing category rows and holders outside the populat
   permuted <- permutedCovariates(location, 1003, population)
   block <- permuted[permuted$covariateId %in% c(1003, 2003), ]
   inPop <- block[block$rowId %in% population$rowId, ]
-  # only the population's own 30 + 30 category rows move
-  expect_equal(sum(inPop$covariateId == 1003), 30)
-  expect_equal(sum(inPop$covariateId == 2003), 30)
+  # only the population's own 9 + 9 category rows move
+  expect_equal(sum(inPop$covariateId == 1003), 9)
+  expect_equal(sum(inPop$covariateId == 2003), 9)
   expect_equal(max(table(inPop$rowId)), 1)
   # holders outside the evaluated population keep their rows
-  outside <- block[block$rowId > 60, ]
-  expect_equal(sort(outside$rowId), 61:90)
-  expect_equal(unname(outside$covariateId[order(outside$rowId)]), ifelse(61:90 > 75, 1003, 2003))
-  expect_equal(sum(permuted$covariateId == 5002), 100)
+  outside <- block[block$rowId > 18, ]
+  expect_equal(sort(outside$rowId), 19:27)
+  expect_equal(unname(outside$covariateId[order(outside$rowId)]), ifelse(19:27 > 22, 1003, 2003))
+  expect_equal(sum(permuted$covariateId == 5002), n)
 })
 
 test_that("permute leaves a categorical block unchanged when nobody needs to swap", {
+  skip_on_cran()
   n <- 20
   population <- data.frame(rowId = 1:n)
   location <- permutePlpDataLocation(

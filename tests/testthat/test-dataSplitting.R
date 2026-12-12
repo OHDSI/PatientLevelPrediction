@@ -757,22 +757,35 @@ test_that("splitData preserves outcome counts above one", {
   )
   class(splitPlpData) <- "plpData"
 
-  for (type in c("stratified", "time")) {
-    result <- splitData(
-      plpData = splitPlpData,
-      population = population,
-      splitSettings = createDefaultSplitSetting(
-        testFraction = 0.25, trainFraction = 0.75,
-        nfold = 3, splitSeed = 42, type = type
-      )
+  result <- splitData(
+    plpData = splitPlpData,
+    population = population,
+    splitSettings = createDefaultSplitSetting(
+      testFraction = 0.25, trainFraction = 0.75,
+      nfold = 3, splitSeed = 42, type = "stratified"
     )
-    combined <- rbind(result$Train$labels, result$Test$labels)
-    expect_equal(nrow(combined), 120, info = type)
-    expect_equal(sum(combined$outcomeCount), sum(population$outcomeCount), info = type)
-    expect_equal(sum(combined$outcomeCount == 2), 40, info = type)
+  )
+  withr::defer({
     Andromeda::close(result$Train$covariateData)
     Andromeda::close(result$Test$covariateData)
-  }
+  })
+  combined <- rbind(result$Train$labels, result$Test$labels)
+  expect_equal(nrow(combined), 120)
+  expect_equal(sum(combined$outcomeCount), sum(population$outcomeCount))
+  expect_equal(sum(combined$outcomeCount == 2), 40)
+
+  # Also verify timeSplitter handles outcomeCount > 1 without building extra Andromedas
+  timeSplitIds <- timeSplitter(
+    population = population,
+    splitSettings = createDefaultSplitSetting(
+      testFraction = 0.25, trainFraction = 0.75,
+      nfold = 3, splitSeed = 42, type = "time"
+    )
+  )
+  timeMerged <- merge(population, timeSplitIds, by = "rowId")
+  expect_equal(nrow(timeMerged), 120)
+  expect_equal(sum(timeMerged$outcomeCount), sum(population$outcomeCount))
+  expect_equal(sum(timeMerged$outcomeCount == 2), 40)
 })
 
 test_that("outcome counts above one are not a second class", {

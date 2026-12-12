@@ -482,12 +482,50 @@ test_that("applyMinCellCount leaves missing counts missing", {
   expect_equal(minCellResult$person_count_with_outcome, c(12, -1, NA, -1))
 })
 
+makeMinimalSavePlpData <- function(n = 4L) {
+  covariateData <- makeCovariateData(
+    covariates = data.frame(
+      rowId = seq_len(n),
+      covariateId = rep(1002, n),
+      covariateValue = seq(40, by = 5, length.out = n)
+    ),
+    metaData = list(populationSize = n, cohortId = 1L)
+  )
+  cohorts <- data.frame(
+    rowId = seq_len(n),
+    subjectId = 100L + seq_len(n),
+    targetId = 1L,
+    cohortStartDate = as.Date("2020-01-01"),
+    daysFromObsStart = 365L,
+    daysToCohortEnd = 365L,
+    daysToObsEnd = 365L,
+    ageYear = seq(40, by = 5, length.out = n),
+    gender = 8507L
+  )
+  outcomes <- data.frame(rowId = 1L, outcomeId = 3L, outcomeCount = 1L, daysToEvent = 30L)
+  structure(
+    list(
+      cohorts = cohorts,
+      outcomes = outcomes,
+      covariateData = covariateData,
+      timeRef = NULL,
+      metaData = list(databaseDetails = list(targetId = 1L, outcomeIds = 3L))
+    ),
+    class = "plpData"
+  )
+}
+
+sharedMinimalSavePlpData <- makeMinimalSavePlpData(n = 4L)
+defer_file(
+  if (Andromeda::isValidAndromeda(sharedMinimalSavePlpData$covariateData)) {
+    Andromeda::close(sharedMinimalSavePlpData$covariateData)
+  }
+)
+
 test_that("savePlpData round-trips a custom population with its attributes", {
-  data("simulationProfile", package = "PatientLevelPrediction", envir = environment())
-  simulated <- simulatePlpData(simulationProfile, n = 200, seed = 17)
-  withr::defer(Andromeda::close(simulated$covariateData))
-  population <- simulated$cohorts[1:20, ]
-  population$outcomeCount <- rep(c(0, 1), 10)
+  simulated <- sharedMinimalSavePlpData
+  population <- simulated$cohorts
+  population$outcomeCount <- rep(c(0, 1), length.out = nrow(population))
   attr(population, "metaData") <- list(outcomeId = 3, marker = "custom")
   simulated$population <- population
 
@@ -503,9 +541,7 @@ test_that("savePlpData round-trips a custom population with its attributes", {
 })
 
 test_that("savePlpData leaves plpData without a population unchanged", {
-  data("simulationProfile", package = "PatientLevelPrediction", envir = environment())
-  simulated <- simulatePlpData(simulationProfile, n = 200, seed = 17)
-  withr::defer(Andromeda::close(simulated$covariateData))
+  simulated <- sharedMinimalSavePlpData
   path <- tempfile("saveNoPopulation")
   on.exit(unlink(path, recursive = TRUE), add = TRUE)
   savePlpData(simulated, path)
@@ -516,10 +552,8 @@ test_that("savePlpData leaves plpData without a population unchanged", {
 })
 
 test_that("savePlpData removes optional files left by an earlier save into the same folder", {
-  data("simulationProfile", package = "PatientLevelPrediction", envir = environment())
-  withPopulation <- simulatePlpData(simulationProfile, n = 200, seed = 17)
-  withr::defer(Andromeda::close(withPopulation$covariateData))
-  population <- withPopulation$cohorts[1:20, ]
+  withPopulation <- sharedMinimalSavePlpData
+  population <- withPopulation$cohorts
   population$outcomeCount <- 0
   withPopulation$population <- population
   withPopulation$simulationTruth <- data.frame(rowId = 1:2, trueRisk = 0.1)
@@ -529,9 +563,8 @@ test_that("savePlpData removes optional files left by an earlier save into the s
   expect_true(file.exists(file.path(path, "population.rds")))
   expect_true(file.exists(file.path(path, "simulationTruth.rds")))
 
-  withoutPopulation <- simulatePlpData(simulationProfile, n = 100, seed = 18)
+  withoutPopulation <- makeMinimalSavePlpData(n = 2L)
   withr::defer(Andromeda::close(withoutPopulation$covariateData))
-  withoutPopulation$simulationTruth <- NULL
   savePlpData(withoutPopulation, path)
   expect_false(file.exists(file.path(path, "population.rds")))
   expect_false(file.exists(file.path(path, "simulationTruth.rds")))
@@ -540,7 +573,7 @@ test_that("savePlpData removes optional files left by an earlier save into the s
   on.exit(Andromeda::close(loaded$covariateData), add = TRUE, after = FALSE)
   expect_null(loaded$population)
   expect_null(loaded$simulationTruth)
-  expect_equal(nrow(loaded$cohorts), 100)
+  expect_equal(nrow(loaded$cohorts), 2)
 })
 
 test_that("Saved GLM models keep coefficient precision", {

@@ -27,11 +27,15 @@ Generates predictions for the population specified in plpData given the model.
 \examples{
 \donttest{ \dontshow{ # takes too long }
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 population <- createStudyPopulation(plpData, outcomeId = 3)
-data <- splitData(plpData, population)
-plpModel <- fitPlp(data$Train, modelSettings = setLassoLogisticRegression(seed = 42),
-                   analysisId = "test", analysisPath = NULL)
+data <- splitData(plpData, population, createDefaultSplitSetting(nfold = 2, splitSeed = 42))
+plpModel <- fitPlp(
+  data$Train,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  analysisId = "test",
+  analysisPath = NULL
+)
 prediction <- predictCyclops(plpModel, data$Test, data$Test$labels)
 # view prediction dataframe
 head(prediction)

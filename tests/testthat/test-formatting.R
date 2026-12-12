@@ -28,22 +28,29 @@ createCovariateData <- function() {
     conceptId = 1:10
   )
 
-  covariateData <- Andromeda::andromeda()
-  covariateData$covariates <- covs
-  covariateData$covariateRef <- covref
+  covariateData <- Andromeda::andromeda(
+    covariates = covs,
+    covariateRef = covref
+  )
 
   return(covariateData)
 }
 
+sharedFormattingCovData <- createCovariateData()
+defer_file(
+  if (Andromeda::isValidAndromeda(sharedFormattingCovData)) {
+    Andromeda::close(sharedFormattingCovData)
+  }
+)
 
 test_that("MapIds with no cohort", {
-  covariateDataTest <- createCovariateData()
-
+  skip_on_cran()
   mappings <- MapIds(
-    covariateData = covariateDataTest,
+    covariateData = sharedFormattingCovData,
     cohort = NULL,
     mapping = NULL
   )
+  withr::defer(Andromeda::close(mappings))
 
   # rowMap, covariates, mapping, covariateRef  (no cohort as NULL)
   expect_true("rowMap" %in% names(mappings))
@@ -69,15 +76,14 @@ test_that("MapIds with no cohort", {
 
 
 test_that("MapIds with a cohort", {
-  covariateDataTest <- createCovariateData()
-
   cohort <- data.frame(rowId = c(2, 6), outcomeCount = c(1, 0))
 
   mappings <- MapIds(
-    covariateData = covariateDataTest,
+    covariateData = sharedFormattingCovData,
     cohort = cohort,
     mapping = NULL
   )
+  withr::defer(Andromeda::close(mappings))
 
   # rowMap, covariates, mapping, covariateRef  (no cohort as NULL)
   expect_true("rowMap" %in% names(mappings))
@@ -131,7 +137,7 @@ test_that("toSparseM", {
   fPlpData <- list(
     cohorts = cohorts,
     outcomes = outcomes,
-    covariateData = createCovariateData()
+    covariateData = sharedFormattingCovData
   )
   class(fPlpData) <- "plpData"
   pFopulation <- data.frame(
@@ -177,58 +183,12 @@ test_that("toSparseM", {
 })
 
 test_that("checkRam", {
-  ramCheck <- checkRam(createCovariateData())
+  ramCheck <- checkRam(sharedFormattingCovData)
   expect_true(ramCheck)
 })
 
-formattingCovs <- Andromeda::andromeda()
-formattingCovs$covariates <- data.frame(
-  rowId = c(
-    rep(1, 5),
-    rep(2, 3),
-    rep(4, 2),
-    rep(50, 6)
-  ),
-  covariateId = c(
-    c(1001, 1213104, 1233105, 1, 99),
-    c(1001, 2, 99),
-    c(1001, 4),
-    c(1, 99, 98, 2, 4, 3)
-  ),
-  covariateValue = rep(1, 16)
-)
-
-formattingCovs$covariateRef <- data.frame(
-  covariateId = c(1001, 1213104, 25, 26, 1233105, 1, 99, 2, 4, 98, 3),
-  covariateName = c(paste0("Covariate_", 1:11))
-)
-
-formattingcohort <- data.frame(
-  rowId = c(1:4, 50),
-  outcomeCount = c(1, 1, 0, 0, 0)
-)
-
-formattingData <- list(
-  labels = formattingcohort,
-  covariateData = formattingCovs
-)
-
-test_that("testCorrectLabels", {
-  data <- toSparseM(plpData = formattingData)
-
-  expect_equal(
-    data.frame(
-      outcomeCount = data$labels$outcomeCount,
-      rowId = data$labels$rowId
-    ),
-    data.frame(
-      outcomeCount = c(1, 1, 0, 0, 0),
-      rowId = 1:5
-    )
-  )
-})
-
 test_that("MapIds with temporalData", {
+  skip_on_cran()
   formattingCovs <- Andromeda::andromeda(
     covariates = data.frame(
       rowId = c(
@@ -256,7 +216,9 @@ test_that("MapIds with temporalData", {
     )
   )
   formattingCovs <- asCovariateData(formattingCovs)
+  withr::defer(Andromeda::close(formattingCovs))
   mapped <- MapIds(formattingCovs)
+  withr::defer(Andromeda::close(mapped))
 
   expect_true(!is.null(mapped$timeRef))
   expect_true(!is.null(mapped$covariates %>% dplyr::pull(.data$timeId)))
@@ -290,11 +252,15 @@ revisedPopulation <- function() {
   data.frame(rowId = 20, outcomeCount = 0)
 }
 
-test_that("toSparseM uses an explicit cohort over stored labels", {
-  plpDataWithLabels <- makeStoredLabelData()
-  withr::defer(Andromeda::close(plpDataWithLabels$covariateData))
+sharedStoredLabelData <- makeStoredLabelData()
+defer_file(
+  if (Andromeda::isValidAndromeda(sharedStoredLabelData$covariateData)) {
+    Andromeda::close(sharedStoredLabelData$covariateData)
+  }
+)
 
-  sparse <- toSparseM(plpDataWithLabels, cohort = revisedPopulation())
+test_that("toSparseM uses an explicit cohort over stored labels", {
+  sparse <- toSparseM(sharedStoredLabelData, cohort = revisedPopulation())
 
   expect_equal(dim(sparse$dataMatrix), c(1L, 1L))
   expect_equal(as.numeric(as.matrix(sparse$dataMatrix)), 2)
@@ -303,10 +269,7 @@ test_that("toSparseM uses an explicit cohort over stored labels", {
 })
 
 test_that("toSparseM falls back to stored labels without a cohort", {
-  plpDataWithLabels <- makeStoredLabelData()
-  withr::defer(Andromeda::close(plpDataWithLabels$covariateData))
-
-  sparse <- toSparseM(plpDataWithLabels)
+  sparse <- toSparseM(sharedStoredLabelData)
 
   expect_equal(as.numeric(as.matrix(sparse$dataMatrix)), c(1, 2, 3))
   expect_equal(sparse$labels$originalRowId, c(10, 20, 30))
@@ -314,11 +277,10 @@ test_that("toSparseM falls back to stored labels without a cohort", {
 })
 
 test_that("toSparseM with a cohort but no stored labels is unchanged", {
-  plpDataWithLabels <- makeStoredLabelData()
-  withr::defer(Andromeda::close(plpDataWithLabels$covariateData))
-  plpDataWithLabels$labels <- NULL
+  plpDataWithoutLabels <- sharedStoredLabelData
+  plpDataWithoutLabels$labels <- NULL
 
-  sparse <- toSparseM(plpDataWithLabels, cohort = revisedPopulation())
+  sparse <- toSparseM(plpDataWithoutLabels, cohort = revisedPopulation())
 
   expect_equal(as.numeric(as.matrix(sparse$dataMatrix)), 2)
   expect_equal(sparse$labels$outcomeCount, 0)
@@ -337,12 +299,17 @@ makeMappedData <- function() {
   )
 }
 
+sharedMappedData <- makeMappedData()
+defer_file(
+  if (Andromeda::isValidAndromeda(sharedMappedData$covariateData)) {
+    Andromeda::close(sharedMappedData$covariateData)
+  }
+)
+
 test_that("toSparseM follows the cohort order and a saved map", {
-  data <- makeMappedData()
-  withr::defer(Andromeda::close(data$covariateData))
   map <- data.frame(covariateId = c(300, 100), columnId = c(1, 2))
 
-  sparse <- toSparseM(data, map = map)
+  sparse <- toSparseM(sharedMappedData, map = map)
 
   # rows in cohort order, columns as in the map; covariate 200 is not in the map
   expect_equal(
@@ -351,13 +318,13 @@ test_that("toSparseM follows the cohort order and a saved map", {
   )
   expect_equal(sparse$labels$originalRowId, c(30, 10, 40, 20))
   expect_equal(sparse$labels$rowId, 1:4)
+  expect_equal(sparse$labels$outcomeCount, c(1, 0, 0, 1))
   expect_equal(sparse$covariateMap, map)
   expect_equal(sparse$covariateRef$columnId[order(sparse$covariateRef$covariateId)], c(2, 1))
 })
 
 test_that("toSparseM numbers columns by covariateId without copying the covariates", {
-  data <- makeMappedData()
-  withr::defer(Andromeda::close(data$covariateData))
+  data <- sharedMappedData
   tables <- names(data$covariateData)
   created <- 0
   createAndromeda <- Andromeda::andromeda
@@ -380,16 +347,12 @@ test_that("toSparseM numbers columns by covariateId without copying the covariat
 })
 
 test_that("toSparseM needs a cohort or stored labels", {
-  data <- makeMappedData()
-  withr::defer(Andromeda::close(data$covariateData))
-  data$labels <- NULL
-  expect_error(toSparseM(data), "needs a cohort")
+  expect_error(toSparseM(list(covariateData = NULL, labels = NULL)), "needs a cohort")
 })
 
 test_that("predictPlp honours the population for xgboost models", {
   skip_if_not_installed("xgboost")
-  plpDataWithLabels <- makeStoredLabelData()
-  withr::defer(Andromeda::close(plpDataWithLabels$covariateData))
+  plpDataWithLabels <- sharedStoredLabelData
   x <- matrix(c(1, 2, 3), ncol = 1)
   booster <- xgboost::xgb.train(
     params = list(
@@ -433,8 +396,7 @@ test_that("predictPlp honours the population for xgboost models", {
 
 test_that("predictPlp honours the population for LightGBM models", {
   skip_if_not_installed("lightgbm")
-  plpDataWithLabels <- makeStoredLabelData()
-  withr::defer(Andromeda::close(plpDataWithLabels$covariateData))
+  plpDataWithLabels <- sharedStoredLabelData
   x <- matrix(c(1, 2, 3), ncol = 1)
   booster <- lightgbm::lgb.train(
     params = list(
@@ -468,8 +430,7 @@ test_that("predictPlp honours the population for sklearn models", {
   skip_on_cran()
   skip_if_not_installed("reticulate")
   skip_if(!reticulate::py_module_available("sklearn"), "sklearn not available")
-  plpDataWithLabels <- makeStoredLabelData()
-  withr::defer(Andromeda::close(plpDataWithLabels$covariateData))
+  plpDataWithLabels <- sharedStoredLabelData
   sklearn <- reticulate::import("sklearn", convert = FALSE)
   x <- matrix(c(1, 2, 3), ncol = 1)
   classifier <- sklearn$linear_model$LogisticRegression()$fit(

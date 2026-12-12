@@ -1,26 +1,11 @@
+# Uses shared newResultDb() helper from helper-fixtures.R.
+
 test_that("addModelSetting handles minimal modelSettings objects", {
   skip_if_not_installed("RSQLite")
-
-  sqliteFile <- file.path(tempdir(), "plp-model-setting-minimal.sqlite")
-  if (file.exists(sqliteFile)) unlink(sqliteFile)
-
-  connectionDetails <- DatabaseConnector::createConnectionDetails(
-    dbms = "sqlite",
-    server = sqliteFile
-  )
-
-  PatientLevelPrediction::createPlpResultTables(
-    connectionDetails = connectionDetails,
-    targetDialect = "sqlite",
-    resultSchema = "main",
-    deleteTables = TRUE,
-    createTables = TRUE,
-    tablePrefix = "",
-    tempEmulationSchema = NULL
-  )
-
+  skip_if_not_installed("ResultModelManager")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails = connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
 
   minimalModelSettings <- structure(list(model = "existingGlm"), class = "modelSettings")
   modelSettingId <- PatientLevelPrediction:::addModelSetting(
@@ -49,27 +34,10 @@ test_that("addModelSetting handles minimal modelSettings objects", {
 
 test_that("addModelSetting derives modelType/modelName and sanitizes invalid values", {
   skip_if_not_installed("RSQLite")
-
-  sqliteFile <- file.path(tempdir(), "plp-model-setting-branches.sqlite")
-  if (file.exists(sqliteFile)) unlink(sqliteFile)
-
-  connectionDetails <- DatabaseConnector::createConnectionDetails(
-    dbms = "sqlite",
-    server = sqliteFile
-  )
-
-  PatientLevelPrediction::createPlpResultTables(
-    connectionDetails = connectionDetails,
-    targetDialect = "sqlite",
-    resultSchema = "main",
-    deleteTables = TRUE,
-    createTables = TRUE,
-    tablePrefix = "",
-    tempEmulationSchema = NULL
-  )
-
+  skip_if_not_installed("ResultModelManager")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails = connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
 
   settingsModelType <- list(
     settings = list(modelType = "binary", modelName = "xgboost"),
@@ -140,15 +108,15 @@ test_that("addModelSetting derives modelType/modelName and sanitizes invalid val
 test_that("Migration_3 adds model_name and backfills from models table", {
   skip_if_not_installed("RSQLite")
 
-  sqliteFile <- file.path(tempdir(), "plp-model-name-migration.sqlite")
-  if (file.exists(sqliteFile)) unlink(sqliteFile)
+  sqliteFile <- tempfile(fileext = ".sqlite")
+  on.exit(unlink(sqliteFile), add = TRUE)
 
   connectionDetails <- DatabaseConnector::createConnectionDetails(
     dbms = "sqlite",
     server = sqliteFile
   )
   conn <- DatabaseConnector::connect(connectionDetails = connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  on.exit(DatabaseConnector::disconnect(conn), add = TRUE, after = FALSE)
 
   DatabaseConnector::executeSql(conn, paste(
     "create table main.model_settings (",
@@ -206,27 +174,10 @@ test_that("Migration_3 adds model_name and backfills from models table", {
 
 test_that("addHyperparameterSetting deduplicates identical settings json", {
   skip_if_not_installed("RSQLite")
-
-  sqliteFile <- file.path(tempdir(), "plp-hyperparameter-setting.sqlite")
-  if (file.exists(sqliteFile)) unlink(sqliteFile)
-
-  connectionDetails <- DatabaseConnector::createConnectionDetails(
-    dbms = "sqlite",
-    server = sqliteFile
-  )
-
-  PatientLevelPrediction::createPlpResultTables(
-    connectionDetails = connectionDetails,
-    targetDialect = "sqlite",
-    resultSchema = "main",
-    deleteTables = TRUE,
-    createTables = TRUE,
-    tablePrefix = "",
-    tempEmulationSchema = NULL
-  )
-
+  skip_if_not_installed("ResultModelManager")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails = connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
 
   hyperparameterSettings <- PatientLevelPrediction::createHyperparameterSettings(
     search = "grid"
@@ -267,27 +218,10 @@ test_that("addHyperparameterSetting deduplicates identical settings json", {
 
 test_that("insertModelDesignInDatabase differentiates model_design_id by hyperparameter settings", {
   skip_if_not_installed("RSQLite")
-
-  sqliteFile <- file.path(tempdir(), "plp-model-design-hyperparameter.sqlite")
-  if (file.exists(sqliteFile)) unlink(sqliteFile)
-
-  connectionDetails <- DatabaseConnector::createConnectionDetails(
-    dbms = "sqlite",
-    server = sqliteFile
-  )
-
-  PatientLevelPrediction::createPlpResultTables(
-    connectionDetails = connectionDetails,
-    targetDialect = "sqlite",
-    resultSchema = "main",
-    deleteTables = TRUE,
-    createTables = TRUE,
-    tablePrefix = "",
-    tempEmulationSchema = NULL
-  )
-
+  skip_if_not_installed("ResultModelManager")
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails = connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE)
+  withr::defer(DatabaseConnector::disconnect(conn))
 
   databaseSchemaSettings <- PatientLevelPrediction::createDatabaseSchemaSettings(
     resultSchema = "main",
@@ -366,16 +300,12 @@ test_that("insertModelDesignInDatabase differentiates model_design_id by hyperpa
 
 
 test_that("custom generators get separate model designs when their code differs", {
+  skip_on_cran()
+  skip_if_not_installed("RSQLite")
   skip_if_not_installed("ResultModelManager")
-  sqliteFile <- tempfile(fileext = ".sqlite")
-  on.exit(unlink(sqliteFile), add = TRUE)
-  connectionDetails <- DatabaseConnector::createConnectionDetails(dbms = "sqlite", server = sqliteFile)
-  PatientLevelPrediction::createPlpResultTables(
-    connectionDetails = connectionDetails, targetDialect = "sqlite", resultSchema = "main",
-    deleteTables = TRUE, createTables = TRUE, tablePrefix = ""
-  )
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE, after = FALSE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   schema <- createDatabaseSchemaSettings(resultSchema = "main", targetDialect = "sqlite", tempEmulationSchema = NULL)
   cohorts <- data.frame(cohortName = c("t", "o"), cohortId = c(1, 2), json = c("{}", "{}"))
   makeDesign <- function(generator) {
@@ -402,7 +332,7 @@ test_that("custom generators get separate model designs when their code differs"
   expect_equal(insertDesign(roundTrip), idFirst)
   expect_equal(insertDesign(firstOnly), idFirst)
 
-  # closures from one factory differ through captured values
+  # closures from one factory differ through captured values (including persisted in DB)
   factory <- function(k) function(definition, expanded, settings) expanded[seq_len(k)]
   idTwo <- insertDesign(makeDesign(factory(2)))
   idThree <- insertDesign(makeDesign(factory(3)))
@@ -445,16 +375,12 @@ test_that("lifecycle generators are fingerprinted by their methods", {
 })
 
 test_that("disabled preprocessing gets a separate tidy settings row and model design", {
+  skip_on_cran()
+  skip_if_not_installed("RSQLite")
   skip_if_not_installed("ResultModelManager")
-  sqliteFile <- tempfile(fileext = ".sqlite")
-  on.exit(unlink(sqliteFile), add = TRUE)
-  connectionDetails <- DatabaseConnector::createConnectionDetails(dbms = "sqlite", server = sqliteFile)
-  PatientLevelPrediction::createPlpResultTables(
-    connectionDetails = connectionDetails, targetDialect = "sqlite", resultSchema = "main",
-    deleteTables = TRUE, createTables = TRUE, tablePrefix = ""
-  )
+  connectionDetails <- newResultDb()
   conn <- DatabaseConnector::connect(connectionDetails)
-  on.exit(DatabaseConnector::disconnect(conn), add = TRUE, after = FALSE)
+  withr::defer(DatabaseConnector::disconnect(conn))
   schema <- createDatabaseSchemaSettings(resultSchema = "main", targetDialect = "sqlite", tempEmulationSchema = NULL)
   cohorts <- data.frame(cohortName = c("t", "o"), cohortId = c(1, 2), json = c("{}", "{}"))
   makeDesign <- function(preprocess) {

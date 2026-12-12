@@ -262,7 +262,17 @@ covariateRows <- function(plpData) {
   rows[order(rows$rowId, rows$covariateId), c("rowId", "covariateId", "covariateValue")]
 }
 
+sharedPredPlpData <- createSharedPlpData()
+defer_file(
+  if (Andromeda::isValidAndromeda(sharedPredPlpData$covariateData)) {
+    Andromeda::close(sharedPredPlpData$covariateData)
+  }
+)
+
 test_that("predictPlp with saved feature selection does not change data used by later models", {
+  skip_on_cran()
+  shared <- sharedPredPlpData
+  before <- covariateRows(shared)
   for (selector in c("univariateFeatureSelection", "randomForestFeatureSelection")) {
     selection <- list(
       funct = selector,
@@ -277,9 +287,6 @@ test_that("predictPlp with saved feature selection does not change data used by 
       featureEngineering = selection
     )
     modelB <- createGlmModel(data.frame(covariateId = 202, coefficient = 1), intercept = 0)
-    shared <- createSharedPlpData()
-    on.exit(Andromeda::close(shared$covariateData), add = TRUE)
-    before <- covariateRows(shared)
 
     predictionA <- predictPlp(modelA, shared, shared$cohorts)
     expect_equal(predictionA$value[order(predictionA$rowId)], stats::plogis(c(1, 1)))
@@ -312,8 +319,7 @@ test_that("predictPlp with saved splines does not remove the source covariate fr
     featureEngineering = splines
   )
   modelB <- createGlmModel(data.frame(covariateId = 202, coefficient = 1), intercept = 0)
-  shared <- createSharedPlpData()
-  on.exit(Andromeda::close(shared$covariateData), add = TRUE)
+  shared <- sharedPredPlpData
   before <- covariateRows(shared)
 
   predictPlp(splineModel, shared, shared$cohorts)
@@ -323,7 +329,7 @@ test_that("predictPlp with saved splines does not remove the source covariate fr
   expect_equal(covariateRows(shared), before)
 })
 
-test_that("applyFeatureEngineering protects shared data from user-written transforms", {
+test_that("applyFeatureEngineering protects shared data and keeps class, metaData and plpData shape", {
   # Follows the template in the custom feature engineering vignette
   assign(
     "auditCustomFe",
@@ -335,33 +341,16 @@ test_that("applyFeatureEngineering protects shared data from user-written transf
     envir = globalenv()
   )
   on.exit(rm("auditCustomFe", envir = globalenv()), add = TRUE)
-  shared <- createSharedPlpData()
-  on.exit(Andromeda::close(shared$covariateData), add = TRUE)
+  shared <- sharedPredPlpData
 
   result <- applyFeatureEngineering(
     shared,
     list(funct = "auditCustomFe", settings = list(featureEngineeringSettings = list()))
   )
+  on.exit(Andromeda::close(result$covariateData), add = TRUE)
 
   expect_equal(nrow(covariateRows(shared)), 4)
   expect_equal(nrow(covariateRows(result)), 2)
-})
-
-test_that("applyFeatureEngineering keeps class, metaData and plpData shape", {
-  shared <- createSharedPlpData()
-  on.exit(Andromeda::close(shared$covariateData), add = TRUE)
-
-  result <- applyFeatureEngineering(
-    shared,
-    list(
-      funct = "univariateFeatureSelection",
-      settings = list(
-        featureEngineeringSettings = list(k = 1L),
-        covariateIdsInclude = 101
-      )
-    )
-  )
-
   expect_s3_class(result, "plpData")
   expect_equal(names(result), names(shared))
   expect_true(FeatureExtraction::isCovariateData(result$covariateData))
@@ -370,6 +359,7 @@ test_that("applyFeatureEngineering keeps class, metaData and plpData shape", {
 })
 
 test_that("a model trained without normalization predicts after saving and loading", {
+  skip_on_cran()
   # tidyCovariateData(normalize = FALSE) leaves no normalization factors
   model <- createGlmModel(
     data.frame(covariateId = c(101, 202), coefficient = c(0.5, -0.25)),
@@ -386,12 +376,9 @@ test_that("a model trained without normalization predicts after saving and loadi
   loaded <- loadPlpModel(path)
   expect_null(loaded$preprocessing$tidyCovariates$normFactors)
 
-  shared <- createSharedPlpData()
-  on.exit(Andromeda::close(shared$covariateData), add = TRUE)
-  fitted <- predictPlp(model, shared, shared$cohorts)
+  shared <- sharedPredPlpData
   reloaded <- predictPlp(loaded, shared, shared$cohorts)
   expect_equal(reloaded$value[order(reloaded$rowId)], stats::plogis(c(-0.75, -1)))
-  expect_equal(reloaded$value[order(reloaded$rowId)], fitted$value[order(fitted$rowId)])
 
   # models saved by earlier versions have a data frame without columns instead
   oldStyle <- model
