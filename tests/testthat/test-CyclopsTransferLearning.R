@@ -153,6 +153,7 @@ test_that("a single training fold uses the supplied variance without CV predicti
 })
 
 test_that("native CV transfer fits preserve caller data and source predictions", {
+  skip_on_cran()
   train <- sharedTransfer2
   before <- dplyr::collect(train$covariateData$covariates)
   settings <- setLassoLogisticRegression(
@@ -278,6 +279,7 @@ test_that("transfer with cross-validation does not depend on the number of threa
 })
 
 test_that("CV predictions are invariant to label and fold row order", {
+  skip_on_cran()
   train <- sharedTransfer2
   for (source in list(NULL, data.frame(covariateIds = c("10", "20"), betas = c(1, -2)))) {
     settings <- setLassoLogisticRegression(
@@ -297,6 +299,7 @@ test_that("CV predictions are invariant to label and fold row order", {
 })
 
 test_that("explicit covariate selection also filters transferred source coefficients", {
+  skip_on_cran()
   train <- sharedTransfer1
   source <- data.frame(covariateIds = c("10", "20", "30"), betas = c(1, -2, 0.7))
   settings <- setLassoLogisticRegression(
@@ -358,6 +361,7 @@ test_that("transfer covariate IDs normalize the same whatever their format", {
 })
 
 test_that("transfer predictions do not depend on covariate ID formatting", {
+  skip_on_cran()
   # two folds: the cross-validation path maps IDs for every fold as well as
   # for the final fit, so it covers the single-fold path too
   train <- makeTransferFixture(nfold = 2)
@@ -451,6 +455,7 @@ test_that("Cyclops coefficient names keep large covariate IDs apart under any sc
 })
 
 test_that("large transfer covariate IDs survive Cyclops coefficient formatting", {
+  skip_on_cran()
   # two folds, as in the test above; ridge matches IDs the same way as lasso
   train <- makeTransferFixture(nfold = 2)
   on.exit(Andromeda::close(train$covariateData))

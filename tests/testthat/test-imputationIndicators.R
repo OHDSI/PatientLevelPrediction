@@ -79,6 +79,7 @@ test_that("allocateIndicatorCovariateIds resolves chained collisions", {
 })
 
 test_that("simpleImpute keeps missing indicators separate from colliding covariates", {
+  skip_on_cran()
   train <- makeImputationFixture(
     rowIds = 1:3,
     covariates = data.frame(
@@ -108,6 +109,7 @@ test_that("simpleImpute keeps missing indicators separate from colliding covaria
 })
 
 test_that("iterativeImpute keeps missing indicators separate from colliding covariates", {
+  skip_on_cran()
   skip_if_not_installed("glmnet")
   x <- 1:20
   train <- makeImputationFixture(

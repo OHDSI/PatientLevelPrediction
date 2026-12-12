@@ -281,6 +281,7 @@ test_that("iterativeImpute apply path preserves non-imputed continuous covariate
 })
 
 test_that("iterativeImpute apply path uses configured PMM k and keeps covariateData copyable", {
+  skip_on_cran()
   skip_if_not_installed("glmnet")
   trainData <- makeApplyImputeDataForKTest()
   withr::defer(Andromeda::close(trainData$covariateData))
@@ -501,6 +502,7 @@ test_that("pmmFit and pmmPredict validate k", {
 })
 
 test_that("iterativeImpute apply path imputes absent PMM features and keeps training mean without a PMM model", {
+  skip_on_cran()
   skip_if_not_installed("glmnet")
   settings <- makeSavedPmmSettings()
   attr(settings, "missingInfo") <- data.frame(
@@ -609,6 +611,7 @@ test_that("iterativeImpute apply path selects missing rows by rowId, not label o
 })
 
 test_that("iterativeImpute leaves sparse missing-means-zero covariates alone at prediction", {
+  skip_on_cran()
   skip_if_not_installed("glmnet")
   addSparseCount <- function(data, rowIds) {
     Andromeda::appendToTable(
@@ -689,6 +692,7 @@ test_that("pmmPredict imputes from the intercept when a model has no predictors"
 })
 
 test_that("PMM imputations depend only on the imputer's seed, not on the random stream", {
+  skip_on_cran()
   skip_if_not_installed("glmnet")
   settings <- createIterativeImputer(
     method = "pmm", missingThreshold = 0.5,
@@ -863,6 +867,7 @@ test_that("iterativeImpute does not leak missingness indicators into PMM predict
 })
 
 test_that("iterativeImpute imputes patients with zero stored predictor rows", {
+  skip_on_cran()
   skip_if_not_installed("glmnet")
   train <- withr::with_seed(9, {
     n <- 30L

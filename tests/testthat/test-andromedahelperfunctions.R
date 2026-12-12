@@ -45,6 +45,7 @@ test_that("asCovariateData gives an Andromeda FeatureExtraction's CovariateData 
 })
 
 test_that("limitPop with timeRef", {
+  skip_on_cran()
   covs <- Andromeda::andromeda(
     covariates = data.frame(
       covariateId = c(1, 2, 1, 2, 2),

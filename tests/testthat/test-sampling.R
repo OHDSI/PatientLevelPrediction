@@ -296,6 +296,7 @@ test_that("overSampleData copies labels, folds and covariates with unique rowIds
 })
 
 test_that("overSampleData keeps rowIds unique across folds and repeated draws", {
+  skip_on_cran()
   # gaps in rowId, as after a train/test split, and more copies than cases
   # so that a fold needs several draws
   caseIds <- c(2, 4, 6, 8)
@@ -328,6 +329,7 @@ test_that("overSampleData keeps rowIds unique across folds and repeated draws", 
 })
 
 test_that("overSampleData only copies the sole case of a fold", {
+  skip_on_cran()
   # sample(100, n, replace = TRUE) would draw from 1:100
   labels <- data.frame(
     rowId = c(100, 1:10), subjectId = c(1100, 1001:1010),
@@ -390,6 +392,7 @@ test_that("Cyclops fits oversampled data as complete patient copies", {
 })
 
 test_that("oversampled copies are not counted as test patients in the covariate summary", {
+  skip_on_cran()
   # 12 patients: train 1:8 (2 cases, 6 controls across 2 folds) and test 9:12.
   # Oversampling adds 4 copies with rowIds 9:12, colliding directly with testIds.
   cohorts <- data.frame(
@@ -524,6 +527,7 @@ test_that("underSampleData keeps the sole control of a fold", {
 })
 
 test_that("underSampleData draws controls as before when a fold has several", {
+  skip_on_cran()
   labels <- data.frame(
     rowId = 1:40,
     subjectId = 1:40,

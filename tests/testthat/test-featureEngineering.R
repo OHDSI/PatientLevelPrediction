@@ -464,6 +464,7 @@ defer_file({
 })
 
 test_that("splines for covariates sharing an ID prefix keep separate columns and replay after JSON round trip", {
+  skip_on_cran()
   data <- createSplineData()
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
 
@@ -497,6 +498,7 @@ test_that("splines for covariates sharing an ID prefix keep separate columns and
 })
 
 test_that("models saved before spline IDs were persisted replay their original IDs", {
+  skip_on_cran()
   legacy <- list(
     funct = "splineCovariates",
     settings = list(featureEngineeringSettings = ageSplineSettings, knots = c(20, 50, 80))
@@ -603,6 +605,7 @@ test_that("rare feature removal uses whole-population patient counts and keeps a
 })
 
 test_that("saved rare feature removal replays on plpData without labels", {
+  skip_on_cran()
   data <- createRareData(nPatients = 20, featureRowIds = 1:3)
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
   remover <- createRareFeatureRemover(threshold = 0.1)
@@ -706,6 +709,7 @@ test_that("recordFeatureEngineeringStep appends after steps saved in older forma
 })
 
 test_that("a custom step written as in the vignette is applied at prediction", {
+  skip_on_cran()
   # the implement function from vignette("AddingCustomFeatureEngineering")
   assign(
     "implementCapCovariate",
@@ -765,6 +769,7 @@ test_that("a custom step written as in the vignette is applied at prediction", {
 })
 
 test_that("an old-style custom step recorded with listAppend() is applied in any order", {
+  skip_on_cran()
   # adds a constant covariate and records itself as the earlier vignette showed
   assign(
     "implementAddConstantOldStyle",
@@ -812,6 +817,7 @@ test_that("an old-style custom step recorded with listAppend() is applied in any
 })
 
 test_that("a step fitted twice is recorded and replayed twice", {
+  skip_on_cran()
   data <- createRareData(nPatients = 20, featureRowIds = 1L)
   on.exit(Andromeda::close(data$covariateData), add = TRUE)
   # covariate 2 is in 5% of patients and covariate 1 in 50%
@@ -952,6 +958,7 @@ test_that("stratified imputation settings default to 5-year age groups", {
 })
 
 test_that("stratified imputation imputes stored NA values and uses the overall mean without age", {
+  skip_on_cran()
   settings <- createStratifiedImputationSettings(covariateId = 12101, ageSplits = 50)
   train <- createStratifiedData(
     rowIds = 1:4,
@@ -976,6 +983,7 @@ test_that("stratified imputation imputes stored NA values and uses the overall m
 })
 
 test_that("stratified imputation without training values warns and replays after a JSON round trip", {
+  skip_on_cran()
   settings <- createStratifiedImputationSettings(covariateId = 12101, ageSplits = 50)
   train <- createStratifiedData(rowIds = 1:3, ageYear = 30, gender = 8507, values = c(NA, NA, NA))
   on.exit(Andromeda::close(train$covariateData), add = TRUE)

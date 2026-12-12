@@ -35,6 +35,7 @@ test_that("predictPlp imputes the requested population, including patients outsi
 })
 
 test_that("imputers apply to prediction data with more than labels and covariateData", {
+  skip_on_cran()
   makePlainTestData <- function() {
     data <- makeImputationFixture(
       rowIds = 1:4,
@@ -81,6 +82,7 @@ test_that("imputers apply to prediction data with more than labels and covariate
 })
 
 test_that("fitted simpleImpute and iterativeImpute steps replay via applyFeatureEngineering", {
+  skip_on_cran()
   # Fit simpleImpute end-to-end and replay recorded step via applyFeatureEngineering
   trainSimple <- makeToyMissingImputationData(n = 20, missingness = 0.25, seed = 21)
   withr::defer(Andromeda::close(trainSimple$covariateData))

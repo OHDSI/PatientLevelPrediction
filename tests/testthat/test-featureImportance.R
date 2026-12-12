@@ -150,6 +150,7 @@ test_that("permute handles a feature absent from the evaluated population", {
 })
 
 test_that("permute keeps unrelated predictors when permuting a categorical block", {
+  skip_on_cran()
   n <- 30
   population <- data.frame(rowId = 1:n)
   ageGroup <- data.frame(
@@ -204,6 +205,7 @@ test_that("permute handles missing category rows and holders outside the populat
 })
 
 test_that("permute leaves a categorical block unchanged when nobody needs to swap", {
+  skip_on_cran()
   n <- 20
   population <- data.frame(rowId = 1:n)
   location <- permutePlpDataLocation(

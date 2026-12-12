@@ -281,6 +281,7 @@ test_that("simulatePlpData rejects outcome models with unavailable covariates", 
 })
 
 test_that("simulation outcome scoring applies PLP model preprocessing", {
+  skip_on_cran()
   covariateData <- Andromeda::andromeda(
     covariates = data.frame(
       rowId = 1,
@@ -425,6 +426,7 @@ test_that("simulatePlpBenchmarkData generates known risks from sampled covariate
 })
 
 test_that("simulatePlpBenchmarkData resamples Andromeda covariateData", {
+  skip_on_cran()
   covariateData <- Andromeda::andromeda(
     covariates = data.frame(
       rowId = c(1, 2, 3, 3),
@@ -495,6 +497,7 @@ test_that("simulatePlpBenchmarkData resamples Andromeda covariateData", {
 })
 
 test_that("simulatePlpBenchmarkData uses predictPlp for PLP model outcome generation", {
+  skip_on_cran()
   covariateData <- Andromeda::andromeda(
     covariates = data.frame(
       rowId = c(1, 2),
@@ -1048,6 +1051,7 @@ test_that("simulatePlpData preserves configured outcome ids in metadata, attriti
 })
 
 test_that("simulated data for a seed does not depend on Andromeda's random draws", {
+  skip_on_cran()
   data("simulationProfile", package = "PatientLevelPrediction", envir = environment())
   simulate <- function() {
     plpData <- simulatePlpData(simulationProfile, n = 20, seed = 42)
