@@ -1,0 +1,377 @@
+---
+title: "Adding a keras model into PatientLevelPrediction"
+output:
+  html_document:
+    theme: flatly
+    highlight: tango
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    toc_depth: 2
+    number_sections: true
+    df_print: paged
+    code_folding: show
+---
+
+<style>
+  body { font-size: 16px; line-height: 1.6; }
+  h1 { border-bottom: 2px solid #2c3e50; padding-bottom: 6px; margin-top: 40px; }
+  pre { border-radius: 6px; }
+  .main-container { max-width: 1100px; }
+</style>
+
+```{r setup, include=FALSE}
+# the demo needs Eunomia and a working keras / tensorflow installation
+haveKeras <- requireNamespace("Eunomia", quietly = TRUE) &&
+  requireNamespace("keras", quietly = TRUE) &&
+  tryCatch({
+    keras::k_constant(1)
+    TRUE
+  }, error = function(e) FALSE)
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                      eval = haveKeras)
+```
+
+# Introduction
+
+Sometimes a prediction model is developed outside of PatientLevelPrediction, for
+example a neural network trained in Python or R with
+[keras](https://keras.posit.co/). This demo shows how to wrap such a model as a
+`plpModel` so that it can be applied to OMOP CDM data with
+`PatientLevelPrediction::predictPlp` and evaluated with
+`PatientLevelPrediction::evaluatePlp`, using Eunomia.
+
+The key idea is that a `plpModel` is a list with:
+
+| Element | Purpose |
+|---|---|
+| `model` | The model itself, or the location of the saved model file |
+| `modelDesign` | The target, outcome, population and covariate settings the model needs |
+| `preprocessing` | Any feature engineering / tidying to apply before prediction (can be empty) |
+| `covariateImportance` | A map between the columns the model expects (`columnId`) and the covariate ids |
+| `attr(, "predictionFunction")` | A function that takes `(plpModel, data, cohort)` and returns the cohort with a `value` column |
+| `class` | `"plpModel"` |
+
+The steps are:
+
+1. Extract data from Eunomia and train a small keras model (in a real
+   use-case the model already exists, for example a `.h5` or `.keras` file
+   shipped in your study package, and you only need steps 3 onwards).
+2. Save the keras model and the covariate map.
+3. Write a prediction function that loads the keras model and predicts.
+4. Create the `plpModel` object.
+5. Apply and evaluate it with `predictPlp` and `evaluatePlp`.
+
+This pattern is used in practice in the
+[GlaucomaPrescreeningPrediction](https://github.com/ohdsi-studies/GlaucomaPrescreeningPrediction)
+study package.
+
+```{r libraries}
+library(Eunomia)
+library(DatabaseConnector)
+library(FeatureExtraction)
+library(PatientLevelPrediction)
+library(dplyr)
+library(keras) # or keras3
+```
+
+# Get data from Eunomia
+
+```{r connect}
+connectionDetails <- getEunomiaConnectionDetails()
+cdmDatabaseSchema <- "main"
+cohortDatabaseSchema <- "main"
+cohortTable <- "cohort"
+
+createCohorts(
+  connectionDetails = connectionDetails,
+  cdmDatabaseSchema = cdmDatabaseSchema,
+  cohortDatabaseSchema = cohortDatabaseSchema,
+  cohortTable = cohortTable
+)
+```
+
+We use target cohort 1 and outcome cohort 3 from the default Eunomia cohorts.
+The covariate settings and population settings below are what the keras model
+will need whenever it is applied, so we define them once and store them in the
+`plpModel`.
+
+```{r data}
+covariateSettings <- createCovariateSettings(
+  useDemographicsGender = TRUE,
+  useDemographicsAge = TRUE,
+  useConditionGroupEraLongTerm = TRUE,
+  endDays = -1
+)
+
+populationSettings <- createStudyPopulationSettings(
+  riskWindowStart = 1,
+  riskWindowEnd = 365,
+  requireTimeAtRisk = FALSE,
+  removeSubjectsWithPriorOutcome = FALSE
+)
+
+databaseDetails <- createDatabaseDetails(
+  connectionDetails = connectionDetails,
+  cdmDatabaseSchema = cdmDatabaseSchema,
+  cdmDatabaseName = "Eunomia",
+  cdmDatabaseId = "Eunomia",
+  cohortDatabaseSchema = cohortDatabaseSchema,
+  cohortTable = cohortTable,
+  outcomeDatabaseSchema = cohortDatabaseSchema,
+  outcomeTable = cohortTable,
+  targetId = 1,
+  outcomeIds = 3
+)
+
+plpData <- getPlpData(
+  databaseDetails = databaseDetails,
+  covariateSettings = covariateSettings,
+  restrictPlpDataSettings = createRestrictPlpDataSettings()
+)
+
+population <- createStudyPopulation(
+  plpData = plpData,
+  outcomeId = 3,
+  populationSettings = populationSettings
+)
+```
+
+# Train a keras model
+
+Here we train a small neural network on a sparse matrix created with
+`PatientLevelPrediction::toSparseM`. **If you already have a trained keras model
+you can skip this section** - you just need to know which covariates (and in
+which column order) the model expects.
+
+```{r train}
+matrixObjects <- toSparseM(plpData = plpData, cohort = population)
+
+# the map links the model columns to the covariate ids
+covariateMap <- matrixObjects$covariateRef %>%
+  dplyr::select("columnId", "covariateId")
+
+x <- as.matrix(matrixObjects$dataMatrix)
+y <- matrixObjects$labels$outcomeCount
+
+tensorflow::set_random_seed(42)
+kerasModel <- keras_model_sequential() %>%
+  layer_dense(units = 16, activation = "relu", input_shape = ncol(x)) %>%
+  layer_dense(units = 8, activation = "relu") %>%
+  layer_dense(units = 1, activation = "sigmoid")
+
+kerasModel %>% compile(
+  loss = "binary_crossentropy",
+  optimizer = "adam"
+)
+
+history <- kerasModel %>% fit(
+  x = x, y = y,
+  epochs = 10,
+  batch_size = 256,
+  verbose = 0
+)
+```
+
+# Save the keras model
+
+The `plpModel` stores the location of the model file rather than the model
+object, so the model can be shared as a file. Keras models can be saved as
+`.h5` (as here) or `.keras`.
+
+```{r save}
+modelLocation <- file.path(tempdir(), "demoKerasModel.h5")
+save_model_hdf5(kerasModel, modelLocation)
+```
+
+# Write the prediction function
+
+PatientLevelPrediction calls the prediction function with the `plpModel`, the
+`plpData` (or an already built matrix) and the `cohort` (population) to
+predict for. The function must return the cohort with a `value` column
+containing the predicted risk and the `modelType` metadata attribute set.
+
+The important steps are:
+
+- convert the data into the matrix the model expects by using the `covariateMap`
+  stored in `plpModel$covariateImportance` (this ensures the columns are in
+  the right order, and that covariates the model does not use are dropped and
+  missing ones are filled with zeros),
+- load the keras model from the file,
+- predict, and add the predictions to the cohort.
+
+```{r predictFunction}
+loadKerasModel <- function(modelLocation) {
+  keras::load_model_hdf5(modelLocation, compile = FALSE)
+}
+
+predictKeras <- function(plpModel, data, cohort) {
+  if (inherits(data, "plpData")) {
+    matrixObjects <- PatientLevelPrediction::toSparseM(
+      plpData = data,
+      cohort = cohort,
+      map = plpModel$covariateImportance %>%
+        dplyr::select("columnId", "covariateId")
+    )
+    newData <- matrixObjects$dataMatrix
+    cohort <- matrixObjects$labels
+  } else {
+    newData <- data
+  }
+
+  if (is.character(plpModel$model)) {
+    model <- loadKerasModel(plpModel$model)
+  } else {
+    model <- plpModel$model
+  }
+
+  # predict in batches since the sparse matrix is cast to a dense matrix
+  batchSize <- 20000
+  numRows <- nrow(newData)
+  cohort$value <- 0
+  for (start in seq(1, numRows, by = batchSize)) {
+    end <- min(start + batchSize - 1, numRows)
+    predictionValue <- model$predict(
+      as.matrix(newData[start:end, , drop = FALSE]),
+      verbose = 0
+    )
+    cohort$value[start:end] <- predictionValue[, 1]
+  }
+
+  # toSparseM re-indexes the rows, so restore the original row ids
+  cohort <- cohort %>%
+    dplyr::select(-"rowId") %>%
+    dplyr::rename(rowId = "originalRowId")
+
+  attr(cohort, "metaData")$modelType <- "binary"
+  return(cohort)
+}
+```
+
+# Create the plpModel
+
+The `modelDesign` holds the settings needed to extract the right data for the
+model. `modelSettings` is not used for an external model so we use a
+placeholder.
+
+```{r plpModel}
+modelSettings <- list(
+  param = list(none = "true"),
+  settings = list(
+    modelName = "Demo keras model",
+    modelType = "binary",
+    requiresDenseMatrix = FALSE
+  )
+)
+class(modelSettings) <- "modelSettings"
+
+plpModel <- list(
+  model = modelLocation,
+  modelDesign = createModelDesign(
+    targetId = 1,
+    outcomeId = 3,
+    restrictPlpDataSettings = createRestrictPlpDataSettings(),
+    populationSettings = populationSettings,
+    covariateSettings = covariateSettings,
+    modelSettings = modelSettings
+  ),
+  preprocessing = list(
+    requiresDenseMatrix = FALSE
+  ),
+  covariateImportance = covariateMap
+)
+attr(plpModel, "predictionFunction") <- predictKeras
+attr(plpModel, "modelType") <- "binary"
+class(plpModel) <- "plpModel"
+```
+
+# Apply and evaluate the model
+
+Now the keras model can be used like any other `plpModel`. In a real
+validation you would extract data from a different database, using
+`plpModel$modelDesign$covariateSettings` and
+`plpModel$modelDesign$populationSettings` so the data matches what the model
+expects. Here we reuse the Eunomia data to keep the demo short, so the
+performance is not an honest out-of-sample estimate.
+
+```{r predict}
+newData <- getPlpData(
+  databaseDetails = databaseDetails,
+  covariateSettings = plpModel$modelDesign$covariateSettings,
+  restrictPlpDataSettings = plpModel$modelDesign$restrictPlpDataSettings
+)
+
+newPopulation <- createStudyPopulation(
+  plpData = newData,
+  outcomeId = plpModel$modelDesign$outcomeId,
+  populationSettings = plpModel$modelDesign$populationSettings
+)
+
+prediction <- predictPlp(
+  plpModel = plpModel,
+  plpData = newData,
+  population = newPopulation
+)
+prediction$evaluationType <- "Validation"
+
+head(prediction)
+```
+
+```{r evaluate}
+evaluation <- evaluatePlp(prediction = prediction)
+
+stats <- as.data.frame(lapply(evaluation$evaluationStatistics, unlist))
+stats[stats$metric %in% c("AUROC", "populationSize", "outcomeCount"), ]
+```
+
+# Sharing and viewing the results
+
+The evaluation can be saved in a shareable format (with minimum cell count
+censoring) and explored in the Shiny app. The shiny app is interactive so the
+chunk below is not run when the document is rendered.
+
+```{r save2, eval=FALSE}
+saveDirectory <- file.path(tempdir(), "kerasValidation")
+
+PatientLevelPrediction::savePlpShareable(
+  result = list(
+    executionSummary = list(PackageVersion = list(), PlatformDetails = list()),
+    model = structure(
+      list(modelDesign = list(modelSettings = list(settings = list(saveType = "RtoJson")))),
+      class = "plpModel"
+    ),
+    performanceEvaluation = evaluation
+  ),
+  minCellCount = 5,
+  saveDirectory = saveDirectory
+)
+```
+
+# Notes
+
+- **Feature engineering:** if the keras model needs transformations that are not
+  covariates (for example autoencoder embeddings or scaling), add them as
+  functions to `plpModel$preprocessing$featureEngineering`; they are applied
+  before the prediction function. The GlaucomaPrescreeningPrediction package
+  uses this for condition/drug autoencoders and age scaling.
+- **Covariate map:** the `columnId` order in `covariateImportance` must match
+  the order of the inputs the keras model was trained on. Covariate ids that
+  are not present in the new data become columns of zeros.
+- **keras versions:** this demo uses the `keras` R package; with `keras3` use
+  `save_model()`/`load_model()` and `.keras` files instead.
+
+# Clean up
+
+Remove the files created by this demo (the saved keras model, any shareable
+results and the temporary Eunomia database).
+
+```{r cleanup}
+filesToRemove <- c(
+  if (exists("modelLocation")) modelLocation,
+  file.path(tempdir(), "kerasValidation"),
+  if (exists("connectionDetails")) connectionDetails$server()
+)
+unlink(filesToRemove, recursive = TRUE)
+file.exists(filesToRemove)
+```
