@@ -32,7 +32,7 @@ modelDesign <- createModelDesign(targetId = 1, outcomeId = 2,
                                  modelSettings = setLassoLogisticRegression())
 saveLoc <- file.path(tempdir(), "loadPlpAnalysesJson")
 savePlpAnalysesJson(modelDesignList = modelDesign, saveDirectory = saveLoc)
-#> [1] "/tmp/RtmpFg5pqW/loadPlpAnalysesJson/predictionAnalysisList.json"
+#> [1] "/tmp/RtmpEZoLmB/loadPlpAnalysesJson/predictionAnalysisList.json"
 loadPlpAnalysesJson(file.path(saveLoc, "predictionAnalysisList.json"))
 #> $plpVersion
 #> [1] "6.8.0"
@@ -314,6 +314,9 @@ loadPlpAnalysesJson(file.path(saveLoc, "predictionAnalysisList.json"))
 #> $settings$priorfunction
 #> [1] "Cyclops::createPrior"
 #> 
+#> $settings$selectorType
+#> [1] "byPid"
+#> 
 #> $settings$crossValidationInPrior
 #> [1] TRUE
 #> 
@@ -384,8 +387,8 @@ loadPlpAnalysesJson(file.path(saveLoc, "predictionAnalysisList.json"))
 #>     }
 #>     as.numeric(result)
 #> }
-#> <bytecode: 0x6393eab15c98>
-#> <environment: 0x6393eab1a408>
+#> <bytecode: 0x60e5f95d85e0>
+#> <environment: 0x60e5f95dc500>
 #> 
 #> $tuningMetric$maximize
 #> [1] TRUE

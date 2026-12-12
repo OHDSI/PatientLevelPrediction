@@ -58,7 +58,7 @@ plpData <- simulatePlpData(simulationProfile, n = 50, seed = 42)
 #> Generating covariates
 #> Generating cohorts
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -70,8 +70,8 @@ prediction <- predictPlp(model, plpData, plpData$cohorts)
 #> did FE
 #> did tidy
 #> predict risk probabilities using predictGlm
-#> Prediction took 0.0707 secs
-#> Prediction done in: 0.071 secs
+#> Prediction took 0.0428 secs
+#> Prediction done in: 0.043 secs
 # see the predicted risk values
 head(prediction)
 #>   rowId subjectId targetId cohortStartDate daysFromObsStart daysToCohortEnd

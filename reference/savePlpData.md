@@ -40,7 +40,7 @@ plpData <- simulatePlpData(simulationProfile, n = 20, seed = 42)
 #> Generating covariates
 #> Generating cohorts
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -51,7 +51,7 @@ plpData <- simulatePlpData(simulationProfile, n = 20, seed = 42)
 saveLoc <- file.path(tempdir(), "savePlpData")
 savePlpData(plpData, saveLoc)
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -59,7 +59,7 @@ savePlpData(plpData, saveLoc)
 #> ℹ Run duckdb(shared_home = FALSE) to accept the temporary directory (and silence this message).
 #> ℹ See ?duckdb_storage for details and alternatives.
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -67,12 +67,12 @@ savePlpData(plpData, saveLoc)
 #> ℹ Run duckdb(shared_home = FALSE) to accept the temporary directory (and silence this message).
 #> ℹ See ?duckdb_storage for details and alternatives.
 dir(saveLoc, full.names = TRUE)
-#> [1] "/tmp/RtmpFg5pqW/savePlpData/cohorts.rds"        
-#> [2] "/tmp/RtmpFg5pqW/savePlpData/covariates"         
-#> [3] "/tmp/RtmpFg5pqW/savePlpData/metaData.rds"       
-#> [4] "/tmp/RtmpFg5pqW/savePlpData/outcomes.rds"       
-#> [5] "/tmp/RtmpFg5pqW/savePlpData/simulationTruth.rds"
-#> [6] "/tmp/RtmpFg5pqW/savePlpData/timeRef.rds"        
+#> [1] "/tmp/RtmpEZoLmB/savePlpData/cohorts.rds"        
+#> [2] "/tmp/RtmpEZoLmB/savePlpData/covariates"         
+#> [3] "/tmp/RtmpEZoLmB/savePlpData/metaData.rds"       
+#> [4] "/tmp/RtmpEZoLmB/savePlpData/outcomes.rds"       
+#> [5] "/tmp/RtmpEZoLmB/savePlpData/simulationTruth.rds"
+#> [6] "/tmp/RtmpEZoLmB/savePlpData/timeRef.rds"        
 
 # clean up
 unlink(saveLoc, recursive = TRUE)

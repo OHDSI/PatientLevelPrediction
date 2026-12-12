@@ -58,7 +58,7 @@ plpData <- simulatePlpData(simulationProfile, n = 100, seed = 42)
 #> Generating covariates
 #> Generating cohorts
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -86,7 +86,7 @@ population <- createStudyPopulation(plpData)
 #> Removing non outcome subjects with insufficient time at risk (if any)
 #> Outcome is 0 or 1
 #> Population created with: 98 observations, 98 unique subjects and 54 outcomes
-#> Population created in 0.0511 secs
+#> Population created in 0.0212 secs
 splitSettings <- createDefaultSplitSetting(testFraction = 0.50, 
                                            trainFraction = 0.50, nfold = 2,
                                            splitSeed = 42)
@@ -99,7 +99,7 @@ data = splitData(plpData, population, splitSettings)
 #> Data split into 49 test cases and 49 train cases (25, 24)
 #> Starting to limit covariate data to population...
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -107,7 +107,7 @@ data = splitData(plpData, population, splitSettings)
 #> ℹ Run duckdb(shared_home = FALSE) to accept the temporary directory (and silence this message).
 #> ℹ See ?duckdb_storage for details and alternatives.
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -115,7 +115,7 @@ data = splitData(plpData, population, splitSettings)
 #> ℹ Run duckdb(shared_home = FALSE) to accept the temporary directory (and silence this message).
 #> ℹ See ?duckdb_storage for details and alternatives.
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -123,7 +123,7 @@ data = splitData(plpData, population, splitSettings)
 #> ℹ Run duckdb(shared_home = FALSE) to accept the temporary directory (and silence this message).
 #> ℹ See ?duckdb_storage for details and alternatives.
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -133,7 +133,7 @@ data = splitData(plpData, population, splitSettings)
 #> Finished limiting covariate data to population...
 #> Starting to limit covariate data to population...
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -141,7 +141,7 @@ data = splitData(plpData, population, splitSettings)
 #> ℹ Run duckdb(shared_home = FALSE) to accept the temporary directory (and silence this message).
 #> ℹ See ?duckdb_storage for details and alternatives.
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -149,7 +149,7 @@ data = splitData(plpData, population, splitSettings)
 #> ℹ Run duckdb(shared_home = FALSE) to accept the temporary directory (and silence this message).
 #> ℹ See ?duckdb_storage for details and alternatives.
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -157,7 +157,7 @@ data = splitData(plpData, population, splitSettings)
 #> ℹ Run duckdb(shared_home = FALSE) to accept the temporary directory (and silence this message).
 #> ℹ See ?duckdb_storage for details and alternatives.
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.
@@ -165,7 +165,7 @@ data = splitData(plpData, population, splitSettings)
 #> ℹ Run duckdb(shared_home = FALSE) to accept the temporary directory (and silence this message).
 #> ℹ See ?duckdb_storage for details and alternatives.
 #> Finished limiting covariate data to population...
-#> Data split in 0.805 secs
+#> Data split in 0.57 secs
 # test data should be ~50 rows (changes because of study population)
 nrow(data$Test$labels)
 #> [1] 49

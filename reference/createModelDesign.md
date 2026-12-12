@@ -381,6 +381,9 @@ createModelDesign(
 #> $settings$priorfunction
 #> [1] "Cyclops::createPrior"
 #> 
+#> $settings$selectorType
+#> [1] "byPid"
+#> 
 #> $settings$crossValidationInPrior
 #> [1] TRUE
 #> 
@@ -451,8 +454,8 @@ createModelDesign(
 #>     }
 #>     as.numeric(result)
 #> }
-#> <bytecode: 0x6393e9633d20>
-#> <environment: 0x6393e9630490>
+#> <bytecode: 0x60e5f851e600>
+#> <environment: 0x60e5f851ad70>
 #> 
 #> $tuningMetric$maximize
 #> [1] TRUE

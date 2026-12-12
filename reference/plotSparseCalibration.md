@@ -61,7 +61,7 @@ prediction <- data.frame(
 )
 attr(prediction, "metaData") <- list(modelType = "binary")
 plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
-#> Calulating evaluation summary Started @ 2026-12-12 14:44:04.153166
+#> Calulating evaluation summary Started @ 2026-12-12 14:53:22.800599
 #> Calculating Performance for Test
 #> =============
 #> Calculating AUC
@@ -81,11 +81,11 @@ plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
 #> Calculating Hosmer-Lemeshow Calibration Line
 #> Hosmer-Lemeshow calibration gradient: 0.92 intercept:         0.05
 #> Average Precision:  0.83
-#> Calulating threshold summary Started @ 2026-12-12 14:44:04.164874
-#> Calulating Demographic Based Evaluation Started @ 2026-12-12 14:44:04.168079
-#> Calculating Calibration Summary Started @ 2026-12-12 14:44:04.197266
-#> Calculating Quantiles Started @ 2026-12-12 14:44:04.212185
-#> Time to calculate evaluation metrics: 0.0638 secs
+#> Calulating threshold summary Started @ 2026-12-12 14:53:22.809052
+#> Calulating Demographic Based Evaluation Started @ 2026-12-12 14:53:22.811413
+#> Calculating Calibration Summary Started @ 2026-12-12 14:53:22.831284
+#> Calculating Quantiles Started @ 2026-12-12 14:53:22.84193
+#> Time to calculate evaluation metrics: 0.0443 secs
 plotSparseCalibration(plpResult)
 
 # }

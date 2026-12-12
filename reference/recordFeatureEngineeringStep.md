@@ -47,7 +47,7 @@ covariateData <- Andromeda::andromeda(
   covariates = data.frame(rowId = 1:3, covariateId = 1, covariateValue = c(1, 5, 9))
 )
 #> duckdb keeps downloaded extensions and secrets in a temporary directory:
-#> ℹ /tmp/RtmpFg5pqW/duckdb
+#> ℹ /tmp/RtmpEZoLmB/duckdb
 #> This is removed when the R session ends.
 #> • Extensions are re-downloaded each session.
 #> • Secrets are lost.

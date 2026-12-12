@@ -91,7 +91,7 @@ plpResult <- list(
   performanceEvaluation = evaluatePlp(prediction),
   prediction = prediction
 )
-#> Calulating evaluation summary Started @ 2026-12-12 14:43:58.618294
+#> Calulating evaluation summary Started @ 2026-12-12 14:53:18.886875
 #> Calculating Performance for Test
 #> =============
 #> Calculating AUC
@@ -111,11 +111,11 @@ plpResult <- list(
 #> Calculating Hosmer-Lemeshow Calibration Line
 #> Hosmer-Lemeshow calibration gradient: 0.92 intercept:         0.05
 #> Average Precision:  0.83
-#> Calulating threshold summary Started @ 2026-12-12 14:43:58.63152
-#> Calulating Demographic Based Evaluation Started @ 2026-12-12 14:43:58.635468
-#> Calculating Calibration Summary Started @ 2026-12-12 14:43:58.6679
-#> Calculating Quantiles Started @ 2026-12-12 14:43:58.689197
-#> Time to calculate evaluation metrics: 0.0763 secs
+#> Calulating threshold summary Started @ 2026-12-12 14:53:18.89535
+#> Calulating Demographic Based Evaluation Started @ 2026-12-12 14:53:18.897869
+#> Calculating Calibration Summary Started @ 2026-12-12 14:53:18.917756
+#> Calculating Quantiles Started @ 2026-12-12 14:53:18.928654
+#> Time to calculate evaluation metrics: 0.0449 secs
 class(plpResult) <- "runPlp"
 plotNetBenefit(plpResult)
 

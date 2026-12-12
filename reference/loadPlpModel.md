@@ -34,7 +34,7 @@ plpModel <- createGlmModel(
 saveLoc <- file.path(tempdir(), "loadPlpModel")
 savePlpModel(plpModel, file.path(saveLoc, "savedModel"))
 #> Creating directory to save model
-#> [1] "/tmp/RtmpFg5pqW/loadPlpModel/savedModel"
+#> [1] "/tmp/RtmpEZoLmB/loadPlpModel/savedModel"
 loadedModel <- loadPlpModel(file.path(saveLoc, "savedModel"))
 # show design of loaded model
 str(loadedModel$modelDesign)

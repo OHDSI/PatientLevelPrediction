@@ -54,7 +54,7 @@
   <main id="main" class="col-md-9"><div class="page-header">
 
       <h1>Plot the calibration</h1>
-      <small class="dont-index">Source: <a href="https://github.com/OHDSI/PatientLevelPrediction/blob/develop/R/Plotting.R" class="external-link"><code>R/Plotting.R</code></a></small>
+      <small class="dont-index">Source: <a href="https://github.com/OHDSI/PatientLevelPrediction/blob/v6.8.0/R/Plotting.R" class="external-link"><code>R/Plotting.R</code></a></small>
       <div class="d-none name"><code>plotSparseCalibration.Rd</code></div>
     </div>
 
@@ -121,7 +121,7 @@ format.</p>
 <span class="r-in"><span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="fu"><a href="https://rdrr.io/r/base/attr.html" class="external-link">attr</a></span><span class="op">(</span><span class="va">prediction</span>, <span class="st">"metaData"</span><span class="op">)</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>modelType <span class="op">=</span> <span class="st">"binary"</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">plpResult</span> <span class="op">&lt;-</span> <span class="fu"><a href="https://rdrr.io/r/base/list.html" class="external-link">list</a></span><span class="op">(</span>performanceEvaluation <span class="op">=</span> <span class="fu"><a href="evaluatePlp.html">evaluatePlp</a></span><span class="op">(</span><span class="va">prediction</span><span class="op">)</span><span class="op">)</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Calulating evaluation summary Started @ 2026-12-12 14:44:04.153166</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Calulating evaluation summary Started @ 2026-12-12 14:53:22.800599</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Calculating Performance for Test</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> =============</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Calculating AUC</span>
@@ -141,11 +141,11 @@ format.</p>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Calculating Hosmer-Lemeshow Calibration Line</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Hosmer-Lemeshow calibration gradient: 0.92 intercept:         0.05</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> Average Precision:  0.83</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Calulating threshold summary Started @ 2026-12-12 14:44:04.164874</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Calulating Demographic Based Evaluation Started @ 2026-12-12 14:44:04.168079</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Calculating Calibration Summary Started @ 2026-12-12 14:44:04.197266</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Calculating Quantiles Started @ 2026-12-12 14:44:04.212185</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> Time to calculate evaluation metrics: 0.0638 secs</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Calulating threshold summary Started @ 2026-12-12 14:53:22.809052</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Calulating Demographic Based Evaluation Started @ 2026-12-12 14:53:22.811413</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Calculating Calibration Summary Started @ 2026-12-12 14:53:22.831284</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Calculating Quantiles Started @ 2026-12-12 14:53:22.84193</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> Time to calculate evaluation metrics: 0.0443 secs</span>
 <span class="r-in"><span><span class="fu">plotSparseCalibration</span><span class="op">(</span><span class="va">plpResult</span><span class="op">)</span></span></span>
 <span class="r-plt img"><img src="plotSparseCalibration-1.png" alt="" width="700" height="433"></span>
 <span class="r-in"><span><span class="co"># }</span></span></span>

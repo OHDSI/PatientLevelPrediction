@@ -156,7 +156,7 @@ if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager"))
   |====================================================================  |  97%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.0326 secs
+#> Executing SQL took 0.0209 secs
 #> PLP result migration being applied
 #> Migrating data set
 #> Migrator using SQL files in PatientLevelPrediction
@@ -167,7 +167,7 @@ if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager"))
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00388 secs
+#> Executing SQL took 0.00233 secs
 #> Migrations table created
 #> Executing migration: Migration_1-store_version.sql
 #> 
@@ -177,14 +177,14 @@ if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager"))
   |===================================                                   |  50%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.0031 secs
+#> Executing SQL took 0.00233 secs
 #> Saving migration: Migration_1-store_version.sql
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00404 secs
+#> Executing SQL took 0.00265 secs
 #> Migration complete Migration_1-store_version.sql
 #> Executing migration: Migration_2-add_hyperparameter_settings.sql
 #> 
@@ -198,14 +198,14 @@ if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager"))
   |====================================================                  |  75%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00414 secs
+#> Executing SQL took 0.00295 secs
 #> Saving migration: Migration_2-add_hyperparameter_settings.sql
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00378 secs
+#> Executing SQL took 0.00248 secs
 #> Migration complete Migration_2-add_hyperparameter_settings.sql
 #> Executing migration: Migration_3-add_model_name.sql
 #> 
@@ -215,14 +215,14 @@ if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager"))
   |===================================                                   |  50%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00304 secs
+#> Executing SQL took 0.00248 secs
 #> Saving migration: Migration_3-add_model_name.sql
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00224 secs
+#> Executing SQL took 0.00192 secs
 #> Migration complete Migration_3-add_model_name.sql
 #> Executing migration: Migration_4-add_calibration_bounds.sql
 #> 
@@ -232,14 +232,14 @@ if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager"))
   |===================================                                   |  50%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00314 secs
+#> Executing SQL took 0.00235 secs
 #> Saving migration: Migration_4-add_calibration_bounds.sql
 #> 
   |                                                                            
   |                                                                      |   0%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00221 secs
+#> Executing SQL took 0.00143 secs
 #> Migration complete Migration_4-add_calibration_bounds.sql
 #> Closing database connection
 #> Updating version number
@@ -251,7 +251,7 @@ if (rlang::is_installed("RSQLite") && rlang::is_installed("ResultModelManager"))
   |===================================                                   |  50%
   |                                                                            
   |======================================================================| 100%
-#> Executing SQL took 0.00274 secs
+#> Executing SQL took 0.00181 secs
 #> Connecting using SQLite driver
 #> Deleting existing PLP result tables
 # }

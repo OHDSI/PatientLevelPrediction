@@ -34,7 +34,7 @@ prediction <- data.frame(
 saveLoc <- file.path(tempdir(), "loadPrediction")
 dir.create(saveLoc, recursive = TRUE)
 savePrediction(prediction, saveLoc)
-#> [1] "/tmp/RtmpFg5pqW/loadPrediction/prediction.json"
+#> [1] "/tmp/RtmpEZoLmB/loadPrediction/prediction.json"
 dir(saveLoc)
 #> [1] "prediction.json"
 loadedPrediction <- loadPrediction(file.path(saveLoc, "prediction.json"))

@@ -62,7 +62,7 @@ plpResult <- list(
     covariateValue = c(0.5, -0.3, rep(0, 8))
   )
 )
-#> Calulating evaluation summary Started @ 2026-12-12 14:43:59.210372
+#> Calulating evaluation summary Started @ 2026-12-12 14:53:19.276259
 #> Calculating Performance for Test
 #> =============
 #> Calculating AUC
@@ -82,11 +82,11 @@ plpResult <- list(
 #> Calculating Hosmer-Lemeshow Calibration Line
 #> Hosmer-Lemeshow calibration gradient: 0.92 intercept:         0.05
 #> Average Precision:  0.83
-#> Calulating threshold summary Started @ 2026-12-12 14:43:59.223257
-#> Calulating Demographic Based Evaluation Started @ 2026-12-12 14:43:59.226752
-#> Calculating Calibration Summary Started @ 2026-12-12 14:43:59.257774
-#> Calculating Quantiles Started @ 2026-12-12 14:43:59.273658
-#> Time to calculate evaluation metrics: 0.0684 secs
+#> Calulating threshold summary Started @ 2026-12-12 14:53:19.284679
+#> Calulating Demographic Based Evaluation Started @ 2026-12-12 14:53:19.287223
+#> Calculating Calibration Summary Started @ 2026-12-12 14:53:19.306533
+#> Calculating Quantiles Started @ 2026-12-12 14:53:19.317186
+#> Time to calculate evaluation metrics: 0.044 secs
 plotPlp(plpResult)
 #> Smooth calibration plot for Test
 
