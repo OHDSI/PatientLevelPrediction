@@ -99,12 +99,24 @@ develop and internally validate a model for the specified outcomeId.
 \examples{
 \donttest{ \dontshow{ # takes too long }
 # simulate some data
-data('simulationProfile')
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-# develop a model with the default settings
+data("simulationProfile")
+plpData <- simulatePlpData(simulationProfile, n = 250, seed = 42)
+# develop a model on simulated data
 saveLoc <- file.path(tempdir(), "runPlp")
-results <- runPlp(plpData = plpData, outcomeId = 3, analysisId = 1,
-                  saveDirectory = saveLoc) 
+results <- runPlp(
+  plpData = plpData,
+  outcomeId = 3,
+  analysisId = 1,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  executeSettings = createExecuteSettings(
+    runSplitData = TRUE,
+    runPreprocessData = FALSE,
+    runModelDevelopment = TRUE,
+    runCovariateSummary = TRUE
+  ),
+  saveDirectory = saveLoc
+)
 # to check the results you can view the log file at saveLoc/1/plpLog.txt
 # or view with shiny app using viewPlp(results)
 # clean up

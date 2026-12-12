@@ -52,18 +52,32 @@ Exports all the results from a database into csv files
 Extracts the results from a database into a set of csv files
 }
 \examples{
+\dontshow{if (rlang::is_installed("RSQLite")) withAutoprint(\{ # examplesIf}
 \donttest{ \dontshow{ # takes too long }
 # develop a simple model on simulated data
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 500, seed = 42)
+plpData <- simulatePlpData(simulationProfile, n = 150, seed = 42)
 saveLoc <- file.path(tempdir(), "extractDatabaseToCsv")
-results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+results <- runPlp(
+  plpData,
+  outcomeId = 3,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  executeSettings = createExecuteSettings(
+    runSplitData = TRUE,
+    runPreprocessData = FALSE,
+    runModelDevelopment = TRUE,
+    runCovariateSummary = FALSE
+  ),
+  saveDirectory = saveLoc
+)
 # now upload the results to a sqlite database
 databasePath <- insertResultsToSqlite(saveLoc)
 # now extract the results to csv
-connectionDetails <- 
-  DatabaseConnector::createConnectionDetails(dbms = "sqlite", 
-                                             server = databasePath)
+connectionDetails <- DatabaseConnector::createConnectionDetails(
+  dbms = "sqlite",
+  server = databasePath
+)
 extractDatabaseToCsv(
   connectionDetails = connectionDetails,
   csvFolder = file.path(saveLoc, "csv")
@@ -73,4 +87,5 @@ list.files(file.path(saveLoc, "csv"))
 # clean up
 unlink(saveLoc, recursive = TRUE)
 }
+\dontshow{\}) # examplesIf}
 }

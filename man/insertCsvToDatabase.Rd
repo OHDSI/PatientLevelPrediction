@@ -35,32 +35,52 @@ The user needs to have plp csv results in a single folder and an existing plp
 result database
 }
 \examples{
+\dontshow{if (rlang::is_installed("RSQLite") && rlang::is_installed("readr")) withAutoprint(\{ # examplesIf}
 \donttest{ \dontshow{ # takes too long }
 # develop a simple model on simulated data
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-saveLoc <- file.path(tempdir(), "extractDatabaseToCsv")
-results <- runPlp(plpData, outcomeId=3, saveDirectory=saveLoc)
+plpData <- simulatePlpData(simulationProfile, n = 150, seed = 42)
+saveLoc <- file.path(tempdir(), "insertCsvToDatabase")
+results <- runPlp(
+  plpData,
+  outcomeId = 3,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  executeSettings = createExecuteSettings(
+    runSplitData = TRUE,
+    runPreprocessData = FALSE,
+    runModelDevelopment = TRUE,
+    runCovariateSummary = FALSE
+  ),
+  saveDirectory = saveLoc
+)
 # now upload the results to a sqlite database
 databasePath <- insertResultsToSqlite(saveLoc)
 # now extract the results to csv
-connectionDetails <- 
- DatabaseConnector::createConnectionDetails(dbms = "sqlite", 
-                                            server = databasePath)
-extractDatabaseToCsv(connectionDetails = connectionDetails,
-                     csvFolder = file.path(saveLoc, "csv"))
+connectionDetails <- DatabaseConnector::createConnectionDetails(
+  dbms = "sqlite",
+  server = databasePath
+)
+extractDatabaseToCsv(
+  connectionDetails = connectionDetails,
+  csvFolder = file.path(saveLoc, "csv")
+)
 # show csv file
 list.files(file.path(saveLoc, "csv"))
 # now insert the csv results into a database
-newDatabasePath <- file.path(tempdir(), "newDatabase.sqlite")
-connectionDetails <- 
- DatabaseConnector::createConnectionDetails(dbms = "sqlite", 
-                                            server = newDatabasePath)
-insertCsvToDatabase(csvFolder = file.path(saveLoc, "csv"),
-                     connectionDetails = connectionDetails,
-                     databaseSchemaSettings = createDatabaseSchemaSettings(),
-                     modelSaveLocation = file.path(saveLoc, "models"))
+newDatabasePath <- file.path(saveLoc, "newDatabase.sqlite")
+connectionDetails <- DatabaseConnector::createConnectionDetails(
+  dbms = "sqlite",
+  server = newDatabasePath
+)
+insertCsvToDatabase(
+  csvFolder = file.path(saveLoc, "csv"),
+  connectionDetails = connectionDetails,
+  databaseSchemaSettings = createDatabaseSchemaSettings(),
+  modelSaveLocation = file.path(saveLoc, "models")
+)
 # clean up
 unlink(saveLoc, recursive = TRUE)
 }
+\dontshow{\}) # examplesIf}
 }

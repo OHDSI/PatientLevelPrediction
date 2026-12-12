@@ -40,49 +40,60 @@
 #' @examplesIf rlang::is_installed("Eunomia") && rlang::is_installed("curl") && curl::has_internet()
 #' \donttest{ \dontshow{ # takes too long }
 #' connectionDetails <- Eunomia::getEunomiaConnectionDetails()
-#' databaseDetails <- createDatabaseDetails(connectionDetails = connectionDetails,
-#'                                          cdmDatabaseSchema = "main",
-#'                                          cohortDatabaseSchema = "main",
-#'                                          cohortTable = "cohort",
-#'                                          outcomeDatabaseSchema = "main",
-#'                                          outcomeTable = "cohort",
-#'                                          targetId = 1,
-#'                                          outcomeIds = 2)
+#' databaseDetails <- createDatabaseDetails(
+#'   connectionDetails = connectionDetails,
+#'   cdmDatabaseSchema = "main",
+#'   cohortDatabaseSchema = "main",
+#'   cohortTable = "cohort",
+#'   outcomeDatabaseSchema = "main",
+#'   outcomeTable = "cohort",
+#'   targetId = 1,
+#'   outcomeIds = 3
+#' )
 #' Eunomia::createCohorts(connectionDetails = connectionDetails)
-#' covariateSettings <- 
-#'  FeatureExtraction::createCovariateSettings(useDemographicsGender = TRUE,
-#'                                             useDemographicsAge = TRUE,
-#'                                             useConditionOccurrenceLongTerm = TRUE)
-#' # GI Bleed in users of celecoxib
-#' modelDesign <- createModelDesign(targetId = 1, 
-#'                                  outcomeId = 3, 
-#'                                  modelSettings = setLassoLogisticRegression(seed = 42),
-#'                                  populationSettings = createStudyPopulationSettings(),
-#'                                  restrictPlpDataSettings = createRestrictPlpDataSettings(),
-#'                                  covariateSettings = covariateSettings,
-#'                                  splitSettings = createDefaultSplitSetting(splitSeed = 42),
-#'                                  preprocessSettings = createPreprocessSettings())
-#' # GI Bleed in users of NSAIDs
-#' modelDesign2 <- createModelDesign(targetId = 4,
-#'                                   outcomeId = 3,
-#'                                   modelSettings = setLassoLogisticRegression(seed = 42),
-#'                                   populationSettings = createStudyPopulationSettings(),
-#'                                   restrictPlpDataSettings = createRestrictPlpDataSettings(),
-#'                                   covariateSettings = covariateSettings,
-#'                                   splitSettings = createDefaultSplitSetting(splitSeed = 42),
-#'                                   preprocessSettings = createPreprocessSettings())
+#' covariateSettings <- FeatureExtraction::createCovariateSettings(
+#'   useDemographicsGender = TRUE,
+#'   useDemographicsAge = TRUE
+#' )
+#' # GI Bleed in users of celecoxib (365-day risk window)
+#' modelDesign <- createModelDesign(
+#'   targetId = 1,
+#'   outcomeId = 3,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   populationSettings = createStudyPopulationSettings(riskWindowEnd = 365),
+#'   restrictPlpDataSettings = createRestrictPlpDataSettings(),
+#'   covariateSettings = covariateSettings,
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   preprocessSettings = NULL,
+#'   runCovariateSummary = FALSE
+#' )
+#' # GI Bleed in users of celecoxib (180-day risk window)
+#' modelDesign2 <- createModelDesign(
+#'   targetId = 1,
+#'   outcomeId = 3,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   populationSettings = createStudyPopulationSettings(riskWindowEnd = 180),
+#'   restrictPlpDataSettings = createRestrictPlpDataSettings(),
+#'   covariateSettings = covariateSettings,
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   preprocessSettings = NULL,
+#'   runCovariateSummary = FALSE
+#' )
 #' saveLoc <- file.path(tempdir(), "runMultiplePlp")
-#' multipleResults <- runMultiplePlp(databaseDetails = databaseDetails,
-#'                                   modelDesignList = list(modelDesign, modelDesign2),
-#'                                   saveDirectory = saveLoc)
-#' # You should see results for two developed models in the ouutput. The output is as well
-#' # uploaded to a sqlite database in the saveLoc/sqlite folder, 
+#' multipleResults <- runMultiplePlp(
+#'   databaseDetails = databaseDetails,
+#'   modelDesignList = list(modelDesign, modelDesign2),
+#'   skipDiagnostics = TRUE,
+#'   saveDirectory = saveLoc
+#' )
+#' # You should see results for two developed models in the output. The output is also
+#' # uploaded to a sqlite database in the saveLoc/sqlite folder.
 #' dir(saveLoc)
-#' # The dir output should show two Analysis_ folders with the results, 
-#' # two targetId_ folders with th extracted data, and a sqlite folder with the database
+#' # The dir output should show two Analysis_ folders with the results,
+#' # a targetId_ folder with the extracted data, and a sqlite folder with the database.
 #' # The results can be explored in the shiny app by calling viewMultiplePlp(saveLoc)
 #'
-#' # clean up (viewing the results in the shiny app is won't work after this)
+#' # clean up (viewing the results in the shiny app won't work after this)
 #' unlink(saveLoc, recursive = TRUE)
 #' }
 #' @export
@@ -535,36 +546,54 @@ loadPlpAnalysesJson <- function(
 #' # first develop a model using runMultiplePlp
 #' connectionDetails <- Eunomia::getEunomiaConnectionDetails()
 #' Eunomia::createCohorts(connectionDetails = connectionDetails)
-#' databaseDetails <- createDatabaseDetails(connectionDetails = connectionDetails,
-#'                                          cdmDatabaseId = "1",
-#'                                          cdmDatabaseName = "Eunomia",
-#'                                          cdmDatabaseSchema = "main",
-#'                                          targetId = 1,
-#'                                          outcomeIds = 3)
-#' covariateSettings <- 
-#'  FeatureExtraction::createCovariateSettings(useDemographicsGender = TRUE,
-#'    useDemographicsAge = TRUE, useConditionOccurrenceLongTerm = TRUE)
-#' modelDesign <- createModelDesign(targetId = 1, 
-#'                                  outcomeId = 3,
-#'                                  modelSettings = setLassoLogisticRegression(seed = 42),
-#'                                  covariateSettings = covariateSettings)
-#' saveLoc <- file.path(tempdir(), "valiateMultiplePlp", "development")
-#' results <- runMultiplePlp(databaseDetails = databaseDetails,
-#'                modelDesignList = list(modelDesign),
-#'                saveDirectory = saveLoc)
-#' # now validate the model on a Eunomia but with a different target
+#' databaseDetails <- createDatabaseDetails(
+#'   connectionDetails = connectionDetails,
+#'   cdmDatabaseId = "1",
+#'   cdmDatabaseName = "Eunomia",
+#'   cdmDatabaseSchema = "main",
+#'   targetId = 1,
+#'   outcomeIds = 3
+#' )
+#' covariateSettings <- FeatureExtraction::createCovariateSettings(
+#'   useDemographicsGender = TRUE,
+#'   useDemographicsAge = TRUE
+#' )
+#' modelDesign <- createModelDesign(
+#'   targetId = 1,
+#'   outcomeId = 3,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   covariateSettings = covariateSettings,
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   preprocessSettings = NULL,
+#'   runCovariateSummary = FALSE
+#' )
+#' baseLoc <- file.path(tempdir(), "validateMultiplePlp")
+#' saveLoc <- file.path(baseLoc, "development")
+#' results <- runMultiplePlp(
+#'   databaseDetails = databaseDetails,
+#'   modelDesignList = list(modelDesign),
+#'   skipDiagnostics = TRUE,
+#'   saveDirectory = saveLoc
+#' )
+#' # now validate the model on Eunomia with a different target
 #' analysesLocation <- saveLoc
-#' validationDatabaseDetails <- createDatabaseDetails(connectionDetails = connectionDetails,
-#'                                                    cdmDatabaseId = "2",
-#'                                                    cdmDatabaseName = "EunomiaNew",
-#'                                                    cdmDatabaseSchema = "main",
-#'                                                    targetId = 4,
-#'                                                    outcomeIds = 3)
-#' newSaveLoc <- file.path(tempdir(), "valiateMultiplePlp", "validation")
-#' validateMultiplePlp(analysesLocation = analysesLocation,
-#'                     validationDatabaseDetails = validationDatabaseDetails,
-#'                     saveDirectory = newSaveLoc)
+#' validationDatabaseDetails <- createDatabaseDetails(
+#'   connectionDetails = connectionDetails,
+#'   cdmDatabaseId = "2",
+#'   cdmDatabaseName = "EunomiaNew",
+#'   cdmDatabaseSchema = "main",
+#'   targetId = 4,
+#'   outcomeIds = 3
+#' )
+#' newSaveLoc <- file.path(baseLoc, "validation")
+#' validateMultiplePlp(
+#'   analysesLocation = analysesLocation,
+#'   validationDatabaseDetails = validationDatabaseDetails,
+#'   saveDirectory = newSaveLoc
+#' )
 #' # the results could now be viewed in the shiny app with viewMultiplePlp(newSaveLoc)
+#' # clean up
+#' unlink(baseLoc, recursive = TRUE)
 #' }
 #' @export
 validateMultiplePlp <- function(

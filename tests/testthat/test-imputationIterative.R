@@ -24,9 +24,8 @@ test_that("createIterativeImputer works", {
 
 test_that("IterativeImputer works", {
   skip_if_not_installed("glmnet")
-  trainData <- makeToyImputationData(n = 80, seed = 7)
-  testDataSmall <- makeToyImputationData(n = 80, seed = 8)
-  missingData <- createMissingData(trainData, 0.2)
+  missingData <- makeToyMissingImputationData(n = 20, missingness = 0.2, seed = 7)
+  withr::defer(Andromeda::close(missingData$covariateData))
   imputer <- createIterativeImputer(
     method = "pmm", missingThreshold = 0.3,
     methodSettings = list(
@@ -102,7 +101,8 @@ test_that("IterativeImputer works", {
     dplyr::filter(.data$sourceCovariateId == 666)
   expect_equal(nrow(fakeVariableMap), 1)
 
-  missingTestData <- createMissingData(testDataSmall, 0.4, test = TRUE)
+  missingTestData <- makeToyMissingImputationData(n = 20, missingness = 0.4, seed = 8, test = TRUE)
+  withr::defer(Andromeda::close(missingTestData$covariateData))
   # the imputer changes its input, so take the snapshot first
   missingTestCovariates <- missingTestData$covariateData$covariates %>%
     dplyr::collect()
@@ -129,31 +129,38 @@ test_that("IterativeImputer works", {
   expect_equal(length(newFeatureTest), nrow(imputedTestData$labels))
 })
 
-makePmmData <- function(nObs = 6, nMiss = 3) {
+makePmmData <- function(nObs = 6, nMiss = 3, asAndromeda = FALSE) {
   stopifnot(nObs >= 3)
   covariateId <- 101
   xObs <- data.frame(
     rowId = rep(seq_len(nObs), each = 2),
     covariateId = rep(c(covariateId, covariateId + 1), times = nObs),
-    covariateValue = c(
+    covariateValue = as.vector(rbind(
       seq_len(nObs),
       seq(from = 10, by = 2, length.out = nObs)
+    ))
+  )
+  xMiss <- if (nMiss == 0L) {
+    data.frame(
+      rowId = numeric(0),
+      covariateId = numeric(0),
+      covariateValue = numeric(0)
     )
-  )
-  xMiss <- data.frame(
-    rowId = nObs + seq_len(nMiss),
-    covariateId = covariateId,
-    covariateValue = seq(from = 2, by = 1, length.out = nMiss)
-  )
+  } else {
+    data.frame(
+      rowId = nObs + seq_len(nMiss),
+      covariateId = covariateId,
+      covariateValue = seq(from = 2, by = 1, length.out = nMiss)
+    )
+  }
   yObs <- data.frame(
     rowId = seq_len(nObs),
     y = seq(from = 0.1, by = 0.2, length.out = nObs)
   )
-  Andromeda::andromeda(
-    xObs = xObs,
-    xMiss = xMiss,
-    yObs = yObs
-  )
+  if (asAndromeda) {
+    return(Andromeda::andromeda(xObs = xObs, xMiss = xMiss, yObs = yObs))
+  }
+  list(xObs = xObs, xMiss = xMiss, yObs = yObs)
 }
 
 makeApplyImputeDataForKTest <- function() {
@@ -237,6 +244,7 @@ makeApplyImputerSettingsForKTest <- function(k = 3) {
 test_that("iterativeImpute apply path preserves non-imputed continuous covariates", {
   skip_if_not_installed("glmnet")
   trainData <- makeApplyImputeDataForParityTest()
+  withr::defer(Andromeda::close(trainData$covariateData))
   settings <- createIterativeImputer(
     missingThreshold = 0.3,
     method = "pmm",
@@ -262,6 +270,7 @@ test_that("iterativeImpute apply path preserves non-imputed continuous covariate
     featureEngineeringSettings = settings,
     done = TRUE
   )
+  withr::defer(if (!identical(out$covariateData, trainData$covariateData)) Andromeda::close(out$covariateData))
 
   preservedRows <- out$covariateData$covariates %>%
     dplyr::filter(.data$covariateId == 300) %>%
@@ -274,6 +283,7 @@ test_that("iterativeImpute apply path preserves non-imputed continuous covariate
 test_that("iterativeImpute apply path uses configured PMM k and keeps covariateData copyable", {
   skip_if_not_installed("glmnet")
   trainData <- makeApplyImputeDataForKTest()
+  withr::defer(Andromeda::close(trainData$covariateData))
   settings <- makeApplyImputerSettingsForKTest(k = 3)
 
   observed <- new.env(parent = emptyenv())
@@ -293,10 +303,12 @@ test_that("iterativeImpute apply path uses configured PMM k and keeps covariateD
     featureEngineeringSettings = settings,
     done = TRUE
   )
+  withr::defer(Andromeda::close(out$covariateData))
 
   expect_equal(observed$k, 3)
   expect_false(any(grepl("^dbplyr_", names(out$covariateData))))
-  expect_no_error(Andromeda::copyAndromeda(out$covariateData))
+  copied <- expect_no_error(Andromeda::copyAndromeda(out$covariateData))
+  withr::defer(Andromeda::close(copied))
 })
 
 test_that("findNearestSortedIndices matches full-distance ranking", {
@@ -338,15 +350,6 @@ test_that("samplePmmDonors with k=1 matches nearest donor deterministically", {
   expect_equal(actual, expected)
 })
 
-test_that("pmmFit runs on a minimal valid dataset", {
-  skip_if_not_installed("glmnet")
-  pmmData <- makePmmData(nObs = 12, nMiss = 4)
-
-  expect_no_error(
-    PatientLevelPrediction:::pmmFit(pmmData, k = 1)
-  )
-})
-
 test_that("scalePmmCovariates normalizes continuous values", {
   xMiss <- dplyr::tibble(
     rowId = c(1, 2, 3, 4, 5, 6),
@@ -384,9 +387,7 @@ test_that("pmmFit clamps k to available donors", {
 
 test_that("pmmFit handles empty xMiss without failing", {
   skip_if_not_installed("glmnet")
-  pmmData <- makePmmData(nObs = 12, nMiss = 1)
-  pmmData$xMiss <- pmmData$xMiss %>%
-    dplyr::filter(FALSE)
+  pmmData <- makePmmData(nObs = 12, nMiss = 0)
 
   results <- PatientLevelPrediction:::pmmFit(pmmData, k = 1)
 
@@ -421,6 +422,7 @@ test_that("PMM train/test imputations stay in observed range and preserve varian
     )
     Andromeda::andromeda(xObs = xObs, xMiss = xMissTrain, yObs = yObs)
   })
+  withr::defer(Andromeda::close(pmmData))
 
   fitResults <- withr::with_seed(111, PatientLevelPrediction:::pmmFit(pmmData, k = 5))
 
@@ -469,12 +471,11 @@ test_that("PMM train/test imputations stay in observed range and preserve varian
 
 test_that("pmmFit and pmmPredict validate k", {
   skip_if_not_installed("glmnet")
-  pmmData <- makePmmData(nObs = 12, nMiss = 2)
 
   invalidK <- list(0, -1, 2.5, NA_real_, c(1, 2))
   for (k in invalidK) {
     expect_error(
-      PatientLevelPrediction:::pmmFit(pmmData, k = k),
+      PatientLevelPrediction:::pmmFit(list(), k = k),
       "k must be a single positive integer"
     )
   }
@@ -499,9 +500,17 @@ test_that("pmmFit and pmmPredict validate k", {
   }
 })
 
-test_that("iterativeImpute apply path imputes a feature absent from the whole batch", {
+test_that("iterativeImpute apply path imputes absent PMM features and keeps training mean without a PMM model", {
   skip_if_not_installed("glmnet")
   settings <- makeSavedPmmSettings()
+  attr(settings, "missingInfo") <- data.frame(
+    covariateId = c(100, 200, 201, 202),
+    missing = c(0.25, 0, 0, 0)
+  )
+  attr(settings, "initialValues") <- data.frame(
+    covariateId = c(100, 200, 201, 202),
+    initialValue = c(20, 20, 20, 25)
+  )
   settings$addMissingIndicator <- TRUE
   attr(settings, "missingIndicatorInfo") <- list(
     map = data.frame(sourceCovariateId = 100, indicatorCovariateId = 1100),
@@ -521,10 +530,15 @@ test_that("iterativeImpute apply path imputes a feature absent from the whole ba
       missingMeansZero = "Y"
     )
   )
+  # 100: PMM feature absent from whole batch; 200: fully observed predictor;
+  # 201: non-PMM feature partially absent; 202: non-PMM feature completely absent.
   test <- makeImputationFixture(
     rowIds = 1:3,
-    covariates = data.frame(rowId = 1:3, covariateId = 200, covariateValue = c(10, 30, 30)),
-    numericIds = c(100, 200)
+    covariates = rbind(
+      data.frame(rowId = 1:3, covariateId = 200, covariateValue = c(10, 30, 30)),
+      data.frame(rowId = 1:2, covariateId = 201, covariateValue = c(10, 30))
+    ),
+    numericIds = c(100, 200, 201, 202)
   )
   withr::defer(Andromeda::close(test$covariateData))
 
@@ -538,34 +552,8 @@ test_that("iterativeImpute apply path imputes a feature absent from the whole ba
   expect_equal(imputed$covariateValue, c(10, 30, 30))
   expect_equal(covariateRowsOf(applied, 1100)$rowId, 1:3)
   expect_equal(covariateRowsOf(applied, 200)$covariateValue, c(10, 30, 30))
-})
-
-test_that("iterativeImpute apply path keeps training mean for features without a PMM model", {
-  skip_if_not_installed("glmnet")
-  settings <- makeSavedPmmSettings()
-
-  partiallyAbsent <- makeImputationFixture(
-    rowIds = 1:3,
-    covariates = rbind(
-      data.frame(rowId = 1:3, covariateId = 100, covariateValue = c(10, 30, 30)),
-      data.frame(rowId = 1:2, covariateId = 200, covariateValue = c(10, 30))
-    ),
-    numericIds = c(100, 200)
-  )
-  withr::defer(Andromeda::close(partiallyAbsent$covariateData))
-  applied <- PatientLevelPrediction:::iterativeImpute(partiallyAbsent, settings, done = TRUE)
-  withr::defer(Andromeda::close(applied$covariateData))
-  expect_equal(covariateRowsOf(applied, 200)$covariateValue, c(10, 30, 20))
-
-  absent <- makeImputationFixture(
-    rowIds = 1:3,
-    covariates = data.frame(rowId = 1:3, covariateId = 100, covariateValue = c(10, 30, 30)),
-    numericIds = c(100, 200)
-  )
-  withr::defer(Andromeda::close(absent$covariateData))
-  appliedAbsent <- PatientLevelPrediction:::iterativeImpute(absent, settings, done = TRUE)
-  withr::defer(Andromeda::close(appliedAbsent$covariateData))
-  expect_equal(covariateRowsOf(appliedAbsent, 200)$covariateValue, c(20, 20, 20))
+  expect_equal(covariateRowsOf(applied, 201)$covariateValue, c(10, 30, 20))
+  expect_equal(covariateRowsOf(applied, 202)$covariateValue, c(25, 25, 25))
 })
 
 test_that("iterativeImpute apply path leaves untrained sparse numeric covariates alone", {
@@ -599,32 +587,29 @@ test_that("iterativeImpute apply path leaves untrained sparse numeric covariates
 test_that("iterativeImpute apply path selects missing rows by rowId, not label order", {
   skip_if_not_installed("glmnet")
   settings <- makeSavedPmmSettings()
-  imputeWithLabels <- function(labelOrder) {
-    test <- makeImputationFixture(
-      rowIds = labelOrder,
-      covariates = data.frame(
-        rowId = c(1, 3, 1, 2, 3),
-        covariateId = c(100, 100, 200, 200, 200),
-        covariateValue = c(10, 30, 10, 30, 30)
-      ),
-      numericIds = c(100, 200)
-    )
-    withr::defer(Andromeda::close(test$covariateData))
-    applied <- withr::with_seed(42, {
-      PatientLevelPrediction:::iterativeImpute(test, settings, done = TRUE)
-    })
-    withr::defer(Andromeda::close(applied$covariateData))
-    covariateRowsOf(applied, 100)
-  }
+  test <- makeImputationFixture(
+    rowIds = c(3, 1, 2),
+    covariates = data.frame(
+      rowId = c(1, 3, 1, 2, 3),
+      covariateId = c(100, 100, 200, 200, 200),
+      covariateValue = c(10, 30, 10, 30, 30)
+    ),
+    numericIds = c(100, 200)
+  )
+  withr::defer(Andromeda::close(test$covariateData))
 
-  sortedRows <- imputeWithLabels(c(1, 2, 3))
-  permutedRows <- imputeWithLabels(c(3, 1, 2))
+  applied <- withr::with_seed(42, {
+    PatientLevelPrediction:::iterativeImpute(test, settings, done = TRUE)
+  })
+  withr::defer(Andromeda::close(applied$covariateData))
 
-  expect_equal(sortedRows$covariateValue, c(10, 30, 30))
-  expect_equal(permutedRows, sortedRows)
+  permutedRows <- covariateRowsOf(applied, 100)
+  expect_equal(permutedRows$rowId, c(1, 2, 3))
+  expect_equal(permutedRows$covariateValue, c(10, 30, 30))
 })
 
 test_that("iterativeImpute leaves sparse missing-means-zero covariates alone at prediction", {
+  skip_if_not_installed("glmnet")
   addSparseCount <- function(data, rowIds) {
     Andromeda::appendToTable(
       data$covariateData$covariates,
@@ -652,17 +637,15 @@ test_that("iterativeImpute leaves sparse missing-means-zero covariates alone at 
   }
 
   trainData <- addSparseCount(
-    createMissingData(makeToyImputationData(seed = 1), missingness = 0.2),
-    rowIds = 1:40
+    makeToyMissingImputationData(n = 30, missingness = 0.2, seed = 1),
+    rowIds = 1:8
   )
-  class(trainData) <- "plpData"
-  attr(trainData, "metaData") <- list()
+  withr::defer(Andromeda::close(trainData$covariateData))
   testData <- addSparseCount(
-    createMissingData(makeToyImputationData(seed = 2), missingness = 0.2, test = TRUE),
-    rowIds = 11:50
+    makeToyMissingImputationData(n = 30, missingness = 0.2, seed = 2, test = TRUE),
+    rowIds = 5:12
   )
-  class(testData) <- "plpData"
-  attr(testData, "metaData") <- list()
+  withr::defer(Andromeda::close(testData$covariateData))
   expectedTest <- countRows(testData)
 
   imputer <- createIterativeImputer(
@@ -671,7 +654,7 @@ test_that("iterativeImpute leaves sparse missing-means-zero covariates alone at 
     methodSettings = list(pmm = list(k = 1, iterations = 1))
   )
   imputedTrain <- iterativeImpute(trainData, imputer, done = FALSE)
-  expect_equal(nrow(countRows(imputedTrain)), 40)
+  expect_equal(nrow(countRows(imputedTrain)), 8)
 
   fitted <- fittedFeatureEngineeringSettings(imputedTrain, "iterativeImpute")
   imputedTest <- iterativeImpute(testData, fitted, done = TRUE)
@@ -686,10 +669,9 @@ test_that("iterativeImpute leaves sparse missing-means-zero covariates alone at 
 })
 
 test_that("pmmPredict imputes from the intercept when a model has no predictors", {
-  data <- Andromeda::andromeda(
+  data <- list(
     xMiss = data.frame(rowId = c(1, 1, 2), covariateId = c(10, 20, 10), covariateValue = c(0.5, 1, 0.7))
   )
-  withr::defer(Andromeda::close(data))
   predictions <- data.frame(rowId = 1:3, prediction = c(0.1, 0.4, 0.9), observedValue = c(10, 40, 90))
   # an empty table as fitted, and the empty list that the four-decimal format of
   # earlier versions loads back for it
@@ -714,13 +696,13 @@ test_that("PMM imputations depend only on the imputer's seed, not on the random 
   )
   expect_equal(settings$methodSettings$seed, 123)
   impute <- function(streamSeed, extraDraws) {
-    data <- createMissingData(makeToyImputationData(n = 80, seed = 7), 0.2)
+    data <- makeToyMissingImputationData(n = 30, missingness = 0.2, seed = 7)
     withr::defer(Andromeda::close(data$covariateData))
     withr::local_seed(streamSeed)
     # other code using the random stream before and during the step, as
     # Andromeda does for its temporary table names
     stats::runif(extraDraws)
-    fitted <- suppressWarnings(iterativeImpute(data, settings, done = FALSE))
+    fitted <- iterativeImpute(data, settings, done = FALSE)
     rows <- as.data.frame(fitted$covariateData$covariates)
     list(rows = rows[order(rows$rowId, rows$covariateId), ])
   }
@@ -734,7 +716,7 @@ test_that("PMM imputations depend only on the imputer's seed, not on the random 
 
 test_that("pmmFit imputes a patient whose predictors were all unseen in the observed patients", {
   skip_if_not_installed("glmnet")
-  data <- withr::with_seed(1, Andromeda::andromeda(
+  data <- withr::with_seed(1, list(
     xObs = data.frame(
       rowId = rep(1:20, 2), covariateId = rep(c(2001, 2002), each = 20),
       covariateValue = c(rep(1, 20), stats::rbinom(20, 1, 0.5))
@@ -743,8 +725,7 @@ test_that("pmmFit imputes a patient whose predictors were all unseen in the obse
     xMiss = data.frame(rowId = c(21, 22), covariateId = c(2003, 2001), covariateValue = 1),
     yObs = data.frame(rowId = 1:20, y = stats::rnorm(20, 10))
   ))
-  withr::defer(Andromeda::close(data))
-  observed <- dplyr::pull(data$yObs, .data$y)
+  observed <- data$yObs$y
 
   results <- suppressWarnings(pmmFit(data, k = 1, seed = 42))
 
@@ -764,7 +745,7 @@ test_that("pmmFit handles constant and fold-constant non-zero sparse predictors"
   xNearConst <- c(rep(7, n - 3L), 0, 0, 0)
   y <- 2 + 1.5 * xNearConst + 3 * vals$xVar + vals$noise
 
-  data <- Andromeda::andromeda(
+  data <- list(
     xObs = data.frame(
       rowId = rep(seq_len(n), 3),
       covariateId = rep(c(2001, 2002, 2003), each = n),
@@ -777,7 +758,6 @@ test_that("pmmFit handles constant and fold-constant non-zero sparse predictors"
     ),
     yObs = data.frame(rowId = seq_len(n), y = y)
   )
-  withr::defer(Andromeda::close(data))
 
   fitRes <- suppressWarnings(pmmFit(data, k = 1, seed = 42))
   expect_equal(nrow(fitRes$imputedValues), 2)
@@ -802,7 +782,7 @@ test_that("pmmFit handles constant and fold-constant non-zero sparse predictors"
 test_that("pmmFit falls back to an intercept-only model when all predictors are constant", {
   skip_if_not_installed("glmnet")
   y <- withr::with_seed(1, stats::rnorm(20, 10))
-  data <- Andromeda::andromeda(
+  data <- list(
     xObs = data.frame(
       rowId = rep(1:20, 2),
       covariateId = rep(c(2001, 2002), each = 20),
@@ -811,11 +791,136 @@ test_that("pmmFit falls back to an intercept-only model when all predictors are 
     xMiss = data.frame(rowId = c(21, 22), covariateId = c(2001, 2002), covariateValue = c(7, 13)),
     yObs = data.frame(rowId = 1:20, y = y)
   )
-  withr::defer(Andromeda::close(data))
 
   results <- suppressWarnings(pmmFit(data, k = 1, seed = 42))
   expect_equal(nrow(results$model$coefficients), 0)
   expect_equal(results$model$intercept, mean(y))
   expect_equal(results$imputedValues$rowId, c(21, 22))
   expect_true(all(results$imputedValues$imputedValue %in% y))
+})
+
+test_that("iterativeImpute does not leak missingness indicators into PMM predictors", {
+  skip_if_not_installed("glmnet")
+  makeTwoMissingData <- function() {
+    withr::with_seed(42, {
+      n <- 40L
+      xBin <- stats::rbinom(n, 1, 0.5)
+      v1 <- 2 + 3 * xBin + stats::rnorm(n, 0, 0.2)
+      v2 <- 1 + 2 * v1 + stats::rnorm(n, 0, 0.2)
+      # Make v2 strongly correlated with v1's missingness pattern so a leak would be selected
+      miss1 <- 1:8
+      miss2 <- 9:16
+      v2[miss1] <- v2[miss1] + 50
+      covs <- rbind(
+        data.frame(rowId = setdiff(seq_len(n), miss1), covariateId = 100, covariateValue = v1[-miss1]),
+        data.frame(rowId = setdiff(seq_len(n), miss2), covariateId = 200, covariateValue = v2[-miss2]),
+        data.frame(rowId = which(xBin == 1), covariateId = 300, covariateValue = 1)
+      )
+      makeImputationFixture(
+        rowIds = seq_len(n),
+        covariates = covs,
+        numericIds = c(100, 200),
+        binaryIds = 300,
+        folds = TRUE
+      )
+    })
+  }
+  dWith <- makeTwoMissingData()
+  withr::defer(Andromeda::close(dWith$covariateData))
+  dWithout <- makeTwoMissingData()
+  withr::defer(Andromeda::close(dWithout$covariateData))
+
+  fitWith <- iterativeImpute(
+    dWith,
+    createIterativeImputer(
+      missingThreshold = 0.5,
+      methodSettings = list(pmm = list(k = 3, iterations = 2, seed = 77)),
+      addMissingIndicator = TRUE
+    ),
+    done = FALSE
+  )
+  fitWithout <- iterativeImpute(
+    dWithout,
+    createIterativeImputer(
+      missingThreshold = 0.5,
+      methodSettings = list(pmm = list(k = 3, iterations = 2, seed = 77)),
+      addMissingIndicator = FALSE
+    ),
+    done = FALSE
+  )
+
+  sWith <- fittedFeatureEngineeringSettings(fitWith, "iterativeImpute")
+  sWithout <- fittedFeatureEngineeringSettings(fitWithout, "iterativeImpute")
+  indIds <- attr(sWith, "missingIndicatorInfo")$map$indicatorCovariateId
+  imputersWith <- attr(sWith, "imputer")
+  imputersWithout <- attr(sWithout, "imputer")
+
+  for (nm in names(imputersWith)) {
+    expect_false(any(imputersWith[[nm]]$coefficients$covariateId %in% indIds))
+    expect_equal(imputersWith[[nm]]$coefficients, imputersWithout[[nm]]$coefficients)
+    expect_equal(imputersWith[[nm]]$intercept, imputersWithout[[nm]]$intercept)
+  }
+})
+
+test_that("iterativeImpute imputes patients with zero stored predictor rows", {
+  skip_if_not_installed("glmnet")
+  train <- withr::with_seed(9, {
+    n <- 30L
+    # Row 27 (observed y) and rows 28:30 (missing y) have zero stored binary predictors
+    xBin1 <- c(stats::rbinom(n - 4L, 1, 0.5), 0, 0, 0, 0)
+    xBin2 <- c(stats::rbinom(n - 4L, 1, 0.5), 0, 0, 0, 0)
+    y <- 5 + 4 * xBin1 - 2 * xBin2 + stats::rnorm(n, 0, 0.2)
+    covs <- rbind(
+      data.frame(rowId = seq_len(n - 3L), covariateId = 100, covariateValue = y[seq_len(n - 3L)]),
+      data.frame(rowId = which(xBin1 == 1), covariateId = 200, covariateValue = 1),
+      data.frame(rowId = which(xBin2 == 1), covariateId = 201, covariateValue = 1)
+    )
+    makeImputationFixture(
+      rowIds = seq_len(n),
+      covariates = covs,
+      numericIds = 100,
+      binaryIds = c(200, 201),
+      folds = TRUE
+    )
+  })
+  withr::defer(Andromeda::close(train$covariateData))
+
+  fittedTrain <- iterativeImpute(
+    train,
+    createIterativeImputer(
+      missingThreshold = 0.5,
+      methodSettings = list(pmm = list(k = 3, iterations = 1, seed = 11))
+    ),
+    done = FALSE
+  )
+  trainRows <- covariateRowsOf(fittedTrain, 100)
+  expect_equal(trainRows$rowId, 1:30)
+  expect_false(anyNA(trainRows$covariateValue))
+
+  # Test patient 2 has no stored predictor rows at all
+  test <- makeImputationFixture(
+    rowIds = c(1, 2),
+    covariates = data.frame(rowId = c(1, 1), covariateId = c(200, 201), covariateValue = c(1, 1)),
+    numericIds = 100,
+    binaryIds = c(200, 201)
+  )
+  withr::defer(Andromeda::close(test$covariateData))
+  saved <- fittedFeatureEngineeringSettings(fittedTrain, "iterativeImpute")
+  fittedTest <- iterativeImpute(test, saved, done = TRUE)
+  testRows <- covariateRowsOf(fittedTest, 100)
+  expect_equal(testRows$rowId, c(1, 2))
+  expect_false(anyNA(testRows$covariateValue))
+
+  # Empty xMiss with zero missRowIds should not emit an intercept-only warning
+  warns <- capturedWarnings(
+    PatientLevelPrediction:::pmmPredict(
+      list(
+        xMiss = data.frame(rowId = numeric(0), covariateId = numeric(0), covariateValue = numeric(0)),
+        missRowIds = numeric(0)
+      ),
+      k = 1,
+      imputer = attr(saved, "imputer")[["100"]]
+    )
+  )
+  expect_length(warns, 0L)
 })

@@ -59,9 +59,33 @@ test_that("CDM SQL templates translate cleanly to all supported dialects", {
     expect_false(grepl("\\{[^}]+\\}\\?\\{", cleaned), label = paste(label, "unrendered condition"))
   }
 
+  # Pre-render dialect-independent templates once, then translate all templates
+  # per dialect in a single SqlRender::translate() call (cutting 112 JVM calls to 16).
+  renderedCohorts <- SqlRender::render(getCohortsSql, cdm_version = "5")
+  renderedOutcomes <- vapply(
+    list(
+      list(table = "cohort", cdmVersion = "5"),
+      list(table = "condition_era", cdmVersion = "5"),
+      list(table = "condition_era", cdmVersion = "6")
+    ),
+    function(branch) {
+      SqlRender::render(
+        getOutcomesSql,
+        cdm_database_schema = "cdm",
+        outcome_database_schema = "ohdsi",
+        outcome_table = branch$table,
+        outcome_ids = c(2, 3),
+        cdm_version = branch$cdmVersion
+      )
+    },
+    character(1)
+  )
+  fixedBundle <- paste(c(renderedCohorts, renderedOutcomes), collapse = "\n")
+
   for (dbms in SqlRender::listSupportedDialects()$dialect) {
-    for (firstOnly in c(FALSE, TRUE)) {
-      renderedCreate <- SqlRender::render(
+    personHash <- PatientLevelPrediction:::personHashSql("p.person_id", dbms)
+    renderedCreates <- vapply(c(FALSE, TRUE), function(firstOnly) {
+      SqlRender::render(
         createSql,
         cdm_database_schema = "cdm",
         cohort_database_schema = "ohdsi",
@@ -74,46 +98,15 @@ test_that("CDM SQL templates translate cleanly to all supported dialects", {
         washout_period = if (firstOnly) 0 else 30,
         use_sample = !firstOnly,
         sample_number = 100,
-        person_hash = PatientLevelPrediction:::personHashSql("p.person_id", dbms)
+        person_hash = personHash
       )
-      translatedCreate <- SqlRender::translate(
-        renderedCreate, targetDialect = dbms, tempEmulationSchema = "ohdsi"
-      )
-      expectCleanSql(translatedCreate, paste("CreateCohorts", firstOnly, dbms))
-    }
-
-    translatedCohorts <- SqlRender::translate(
-      SqlRender::render(getCohortsSql, cdm_version = "5"),
-      targetDialect = dbms, tempEmulationSchema = "ohdsi"
+    }, character(1))
+    combinedSql <- paste(c(renderedCreates, fixedBundle, removeSql), collapse = "\n")
+    translated <- SqlRender::translate(
+      combinedSql, targetDialect = dbms, tempEmulationSchema = "ohdsi"
     )
-    expectCleanSql(translatedCohorts, paste("GetCohorts", dbms))
-
-    for (branch in list(
-      list(table = "cohort", cdmVersion = "5"),
-      list(table = "condition_era", cdmVersion = "5"),
-      list(table = "condition_era", cdmVersion = "6")
-    )) {
-      translatedOutcomes <- SqlRender::translate(
-        SqlRender::render(
-          getOutcomesSql,
-          cdm_database_schema = "cdm",
-          outcome_database_schema = "ohdsi",
-          outcome_table = branch$table,
-          outcome_ids = c(2, 3),
-          cdm_version = branch$cdmVersion
-        ),
-        targetDialect = dbms, tempEmulationSchema = "ohdsi"
-      )
-      expectCleanSql(
-        translatedOutcomes,
-        paste("GetOutcomes", branch$table, branch$cdmVersion, dbms)
-      )
-    }
-
-    translatedRemove <- SqlRender::translate(
-      removeSql, targetDialect = dbms, tempEmulationSchema = "ohdsi"
-    )
-    expect_gt(nchar(trimws(translatedRemove)), 0, label = paste("RemoveCohortTempTables", dbms))
+    expectCleanSql(translated, paste("CDM templates", dbms))
+    expect_gt(nchar(trimws(translated)), 0, label = paste("RemoveCohortTempTables", dbms))
   }
 })
 

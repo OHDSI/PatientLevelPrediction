@@ -155,40 +155,72 @@ createZeroData <- function(values, missingMeansZero = "Y", rowIds = seq_along(va
   makePlpData(covariateData, labels = zeroLabels(rowIds), folds = oneFold(rowIds))
 }
 
-matrixValues <- function(data, rowIds) {
-  mapped <- toSparseM(data, data.frame(rowId = rowIds))
-  values <- as.numeric(mapped$dataMatrix[, 1])
-  values[order(mapped$labels$originalRowId)]
+storedValues <- function(data, rowIds, covariateId = 1001) {
+  rows <- as.data.frame(data$covariateData$covariates)
+  rows <- rows[rows$covariateId == covariateId, , drop = FALSE]
+  expect_equal(anyDuplicated(rows$rowId), 0)
+  values <- numeric(length(rowIds))
+  m <- match(rows$rowId, rowIds)
+  valid <- !is.na(m)
+  values[m[valid]] <- rows$covariateValue[valid]
+  values
 }
 
 savedNormalizer <- function(data, name) {
   fittedFeatureEngineeringSettings(data, name)
 }
 
-test_that("min-max normalization includes implicit zeros", {
-  data <- createZeroData(c(0, 1, 2))
-  on.exit(Andromeda::close(data$covariateData), add = TRUE)
+test_that("min-max normalization includes implicit zeros on train, new data, and plain plpData", {
+  train <- createZeroData(c(0, 1, 2))
+  on.exit(Andromeda::close(train$covariateData), add = TRUE)
 
-  normalized <- minMaxNormalize(data, createNormalizer("minmax"))
+  fitted <- minMaxNormalize(train, createNormalizer("minmax"))
 
-  expect_equal(matrixValues(normalized, 1:3), c(0, 0.5, 1))
+  # verify sparse matrix representation as well as stored rows
+  mapped <- toSparseM(fitted, data.frame(rowId = 1:3))
+  expect_equal(as.numeric(mapped$dataMatrix[, 1])[order(mapped$labels$originalRowId)], c(0, 0.5, 1))
   # zeros that stay zero are not stored
-  expect_equal(normalized$covariateData$covariates %>% dplyr::tally() %>% dplyr::pull(), 2)
-  expect_equal(
-    data$covariateData$covariates %>% dplyr::tally() %>% dplyr::pull(),
-    2
-  )
+  expect_equal(fitted$covariateData$covariates %>% dplyr::tally() %>% dplyr::pull(), 2)
+  expect_equal(train$covariateData$covariates %>% dplyr::tally() %>% dplyr::pull(), 2)
+
+  settings <- savedNormalizer(fitted, "minMaxNormalize")
+
+  test <- createZeroData(c(1, 0, 2))
+  on.exit(Andromeda::close(test$covariateData), add = TRUE)
+  applied <- minMaxNormalize(test, settings, done = TRUE)
+  expect_equal(storedValues(applied, 1:3), c(0.5, 0, 1))
+
+  plain <- createZeroData(c(0, 1, 2), plain = TRUE)
+  on.exit(Andromeda::close(plain$covariateData), add = TRUE)
+  appliedPlain <- minMaxNormalize(plain, settings, done = TRUE)
+  expect_equal(names(appliedPlain), names(plain))
+  expect_equal(storedValues(appliedPlain, 1:3), c(0, 0.5, 1))
 })
 
-test_that("robust normalization includes implicit zeros and stores non-zero results", {
-  data <- createZeroData(c(0, 1, 2))
-  on.exit(Andromeda::close(data$covariateData), add = TRUE)
+test_that("robust normalization includes implicit zeros, stores non-zero results, and survives JSON", {
+  train <- createZeroData(c(0, 1, 2))
+  on.exit(Andromeda::close(train$covariateData), add = TRUE)
 
-  normalized <- robustNormalize(data, createNormalizer("robust", settings = list(clip = FALSE)))
+  fitted <- robustNormalize(train, createNormalizer("robust", settings = list(clip = FALSE)))
 
-  expect_equal(matrixValues(normalized, 1:3), c(-1, 0, 1))
-  rows <- as.data.frame(normalized$covariateData$covariates)
+  expect_equal(storedValues(fitted, 1:3), c(-1, 0, 1))
+  rows <- as.data.frame(fitted$covariateData$covariates)
   expect_equal(rows$covariateValue[rows$rowId == 1], -1)
+
+  jsonFile <- tempfile(fileext = ".json")
+  on.exit(unlink(jsonFile), add = TRUE)
+  ParallelLogger::saveSettingsToJson(
+    attr(fitted$covariateData, "metaData")$featureEngineering,
+    jsonFile
+  )
+  loaded <- ParallelLogger::loadSettingsFromJson(jsonFile)
+
+  test <- createZeroData(c(1, 0, 2))
+  on.exit(Andromeda::close(test$covariateData), add = TRUE)
+  applied <- applyFeatureEngineering(test, loaded)
+  on.exit(Andromeda::close(applied$covariateData), add = TRUE)
+
+  expect_equal(storedValues(applied, 1:3), c(0, -1, 1))
 })
 
 test_that("robust normalization clips the implicit zero value when requested", {
@@ -197,42 +229,7 @@ test_that("robust normalization clips the implicit zero value when requested", {
 
   normalized <- robustNormalize(data, createNormalizer("robust", settings = list(clip = TRUE)))
 
-  expect_equal(matrixValues(normalized, 1:3)[1], -1 / sqrt(1 + (-1 / 3)^2))
-})
-
-test_that("saved normalizers apply implicit zeros to new data", {
-  for (norm in list(
-    list(create = createNormalizer("minmax"), fun = minMaxNormalize, name = "minMaxNormalize", expected = c(0.5, 0, 1)),
-    list(
-      create = createNormalizer("robust", settings = list(clip = FALSE)),
-      fun = robustNormalize, name = "robustNormalize", expected = c(0, -1, 1)
-    )
-  )) {
-    train <- createZeroData(c(0, 1, 2))
-    on.exit(Andromeda::close(train$covariateData), add = TRUE)
-    fitted <- norm$fun(train, norm$create)
-    settings <- savedNormalizer(fitted, norm$name)
-
-    test <- createZeroData(c(1, 0, 2))
-    on.exit(Andromeda::close(test$covariateData), add = TRUE)
-    applied <- norm$fun(test, settings, done = TRUE)
-
-    expect_equal(matrixValues(applied, 1:3), norm$expected)
-  }
-})
-
-test_that("saved normalizers apply implicit zeros to plain plpData", {
-  train <- createZeroData(c(0, 1, 2))
-  on.exit(Andromeda::close(train$covariateData), add = TRUE)
-  fitted <- minMaxNormalize(train, createNormalizer("minmax"))
-  settings <- savedNormalizer(fitted, "minMaxNormalize")
-
-  plain <- createZeroData(c(0, 1, 2), plain = TRUE)
-  on.exit(Andromeda::close(plain$covariateData), add = TRUE)
-  applied <- minMaxNormalize(plain, settings, done = TRUE)
-
-  expect_equal(names(applied), names(plain))
-  expect_equal(matrixValues(applied, 1:3), c(0, 0.5, 1))
+  expect_equal(storedValues(normalized, 1:3)[1], -1 / sqrt(1 + (-1 / 3)^2))
 })
 
 test_that("normalizers treat absent rows as missing when missingMeansZero is N", {
@@ -258,25 +255,6 @@ test_that("models saved before implicit zeros were handled replay unchanged", {
 
   expect_equal(nrow(rows), 2)
   expect_equal(rows$covariateValue[order(rows$rowId)], c(0, 1))
-})
-
-test_that("implicit zero covariates survive a JSON round trip of the settings", {
-  train <- createZeroData(c(0, 1, 2))
-  on.exit(Andromeda::close(train$covariateData), add = TRUE)
-  fitted <- robustNormalize(train, createNormalizer("robust", settings = list(clip = FALSE)))
-  jsonFile <- tempfile(fileext = ".json")
-  on.exit(unlink(jsonFile), add = TRUE)
-  ParallelLogger::saveSettingsToJson(
-    attr(fitted$covariateData, "metaData")$featureEngineering,
-    jsonFile
-  )
-  loaded <- ParallelLogger::loadSettingsFromJson(jsonFile)
-
-  test <- createZeroData(c(1, 0, 2))
-  on.exit(Andromeda::close(test$covariateData), add = TRUE)
-  applied <- applyFeatureEngineering(test, loaded)
-
-  expect_equal(matrixValues(applied, 1:3), c(0, -1, 1))
 })
 
 test_that("implicit zeros of several covariates are stored in one append", {

@@ -1,19 +1,13 @@
 test_that("predictPlp imputes the requested population, including patients outside labels", {
-  train <- makeImputationFixture(
-    rowIds = 1:6,
-    covariates = rbind(
-      data.frame(rowId = 1:4, covariateId = 10, covariateValue = c(10, 20, 30, 60)),
-      data.frame(rowId = 1:6, covariateId = 20, covariateValue = 1)
-    ),
-    numericIds = 10,
-    binaryIds = 20,
-    folds = TRUE
-  )
-  withr::defer(Andromeda::close(train$covariateData))
   settings <- createSimpleImputer(method = "mean", missingThreshold = 0.5)
-  fitted <- PatientLevelPrediction:::simpleImpute(train, settings, done = FALSE)
-  withr::defer(Andromeda::close(fitted$covariateData))
-  featureEngineering <- attr(fitted$covariateData, "metaData")$featureEngineering
+  attr(settings, "missingInfo") <- data.frame(covariateId = 10, missing = 1 / 3)
+  attr(settings, "imputer") <- data.frame(covariateId = 10, imputedValues = 30)
+  featureEngineering <- list(
+    list(
+      funct = "simpleImpute",
+      settings = list(featureEngineeringSettings = settings, done = TRUE)
+    )
+  )
 
   model <- createGlmModel(
     coefficients = data.frame(covariateId = 10, coefficient = 1),
@@ -41,57 +35,89 @@ test_that("predictPlp imputes the requested population, including patients outsi
 })
 
 test_that("imputers apply to prediction data with more than labels and covariateData", {
-  fixture <- function(folds) {
-    x <- 1:20
-    makeImputationFixture(
-      rowIds = x,
+  makePlainTestData <- function() {
+    data <- makeImputationFixture(
+      rowIds = 1:4,
       covariates = rbind(
-        data.frame(rowId = 1:18, covariateId = 10, covariateValue = 2 * x[1:18] + 1),
-        data.frame(rowId = x, covariateId = 11, covariateValue = x),
-        data.frame(rowId = x, covariateId = 12, covariateValue = x %% 5)
+        data.frame(rowId = c(1, 3), covariateId = 100, covariateValue = c(10, 30)),
+        data.frame(rowId = 1:4, covariateId = 200, covariateValue = c(1, 0, 1, 0))
       ),
-      numericIds = c(10, 11, 12),
-      analysisIds = c(10, 11, 12),
-      folds = folds
+      numericIds = 100,
+      binaryIds = 200,
+      analysisIds = c(10, 20),
+      folds = FALSE
     )
-  }
-  plainPlpData <- function(data) {
     data$cohorts <- data.frame(rowId = data$labels$rowId)
     data$outcomes <- data.frame(rowId = integer(0))
     data$metaData <- list()
     data
   }
-  checkImputer <- function(imputer, settings) {
-    train <- fixture(folds = TRUE)
-    withr::defer(Andromeda::close(train$covariateData))
-    fitted <- imputer(train, settings, done = FALSE)
-
-    test <- plainPlpData(fixture(folds = FALSE))
+  checkSavedStep <- function(funct, settings) {
+    test <- makePlainTestData()
     withr::defer(Andromeda::close(test$covariateData))
     applied <- applyFeatureEngineering(
       test,
-      attr(fitted$covariateData, "metaData")$featureEngineering
+      list(list(
+        funct = funct,
+        settings = list(featureEngineeringSettings = settings, done = TRUE)
+      ))
     )
     withr::defer(Andromeda::close(applied$covariateData))
 
-    expect_equal(nrow(covariateRowsOf(applied, 10)), 20)
+    expect_equal(nrow(covariateRowsOf(applied, 100)), 4)
     expect_s3_class(applied, "plpData")
     expect_equal(colnames(applied$cohorts), "rowId")
     # the caller's data is left as it was
-    expect_equal(nrow(covariateRowsOf(test, 10)), 18)
+    expect_equal(nrow(covariateRowsOf(test, 100)), 2)
   }
 
-  checkImputer(
-    PatientLevelPrediction:::simpleImpute,
-    createSimpleImputer(method = "mean", missingThreshold = 0.5)
-  )
+  simpleSettings <- createSimpleImputer(method = "mean", missingThreshold = 0.8)
+  attr(simpleSettings, "missingInfo") <- data.frame(covariateId = 100, missing = 0.5)
+  attr(simpleSettings, "imputer") <- data.frame(covariateId = 100, imputedValues = 20)
+  checkSavedStep("simpleImpute", simpleSettings)
+
   skip_if_not_installed("glmnet")
-  checkImputer(
-    PatientLevelPrediction:::iterativeImpute,
-    createIterativeImputer(
-      method = "pmm",
-      methodSettings = list(pmm = list(k = 2, iterations = 1)),
-      missingThreshold = 0.5
-    )
+  checkSavedStep("iterativeImpute", makeSavedPmmSettings())
+})
+
+test_that("fitted simpleImpute and iterativeImpute steps replay via applyFeatureEngineering", {
+  # Fit simpleImpute end-to-end and replay recorded step via applyFeatureEngineering
+  trainSimple <- makeToyMissingImputationData(n = 20, missingness = 0.25, seed = 21)
+  withr::defer(Andromeda::close(trainSimple$covariateData))
+  fittedSimple <- simpleImpute(
+    trainSimple,
+    createSimpleImputer(method = "mean", missingThreshold = 0.5),
+    done = FALSE
   )
+  testSimple <- makeToyMissingImputationData(n = 12, missingness = 0.5, seed = 22, test = TRUE)
+  withr::defer(Andromeda::close(testSimple$covariateData))
+  appliedSimple <- applyFeatureEngineering(
+    testSimple,
+    attr(fittedSimple$covariateData, "metaData")$featureEngineering
+  )
+  withr::defer(Andromeda::close(appliedSimple$covariateData))
+  expect_equal(nrow(covariateRowsOf(appliedSimple, 666)), 12)
+  expect_equal(nrow(covariateRowsOf(testSimple, 666)), 6)
+
+  # Fit iterativeImpute end-to-end and replay recorded step via applyFeatureEngineering
+  skip_if_not_installed("glmnet")
+  trainIter <- makeToyMissingImputationData(n = 30, missingness = 0.2, seed = 23)
+  withr::defer(Andromeda::close(trainIter$covariateData))
+  fittedIter <- iterativeImpute(
+    trainIter,
+    createIterativeImputer(
+      missingThreshold = 0.5,
+      methodSettings = list(pmm = list(k = 3, iterations = 1, seed = 9))
+    ),
+    done = FALSE
+  )
+  testIter <- makeToyMissingImputationData(n = 12, missingness = 0.5, seed = 24, test = TRUE)
+  withr::defer(Andromeda::close(testIter$covariateData))
+  appliedIter <- applyFeatureEngineering(
+    testIter,
+    attr(fittedIter$covariateData, "metaData")$featureEngineering
+  )
+  withr::defer(Andromeda::close(appliedIter$covariateData))
+  expect_equal(nrow(covariateRowsOf(appliedIter, 666)), 12)
+  expect_equal(nrow(covariateRowsOf(testIter, 666)), 6)
 })

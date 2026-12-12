@@ -47,10 +47,10 @@ makeToyImputationData <- function(n = 150, seed = 1) {
     data.frame(
       rowId = rep(seq_len(n), each = 2),
       covariateId = rep(c(10, 20), times = n),
-      covariateValue = c(
+      covariateValue = as.vector(rbind(
         runif(n),
         stats::rbinom(n, size = 1, prob = 0.3)
-      )
+      ))
     )
   })
   covariateRef <- data.frame(
@@ -76,6 +76,57 @@ makeToyImputationData <- function(n = 150, seed = 1) {
   )
 }
 
+# Builds a toy imputation dataset with missing covariate 666 in a single
+# Andromeda object (avoiding copyAndromeda + 3 appendToTable writes).
+makeToyMissingImputationData <- function(n = 80, missingness = 0.2, seed = 1, test = FALSE) {
+  labels <- data.frame(rowId = seq_len(n))
+  folds <- if (!test) data.frame(rowId = labels$rowId, index = 1L) else NULL
+  baseCovs <- withr::with_seed(seed, {
+    data.frame(
+      rowId = rep(seq_len(n), each = 2),
+      covariateId = rep(c(10, 20), times = n),
+      covariateValue = as.vector(rbind(
+        runif(n),
+        stats::rbinom(n, size = 1, prob = 0.3)
+      ))
+    )
+  })
+  nData <- floor(n * (1 - missingness))
+  missCovs <- if (nData > 0L) {
+    withr::with_seed(1234, {
+      data.frame(
+        rowId = labels$rowId[seq_len(nData)],
+        covariateId = rep(666, nData),
+        covariateValue = runif(n = nData)
+      )
+    })
+  } else {
+    data.frame(rowId = integer(0), covariateId = numeric(0), covariateValue = numeric(0))
+  }
+  covariates <- rbind(baseCovs, missCovs)
+  covariateRef <- data.frame(
+    covariateId = c(10, 20, 666),
+    covariateName = c("contFeature", "binFeature", "fakeMissingVariable"),
+    analysisId = c(10, 20, 666),
+    conceptId = c(10, 20, 666)
+  )
+  analysisRef <- data.frame(
+    analysisId = c(10, 20, 666),
+    analysisName = c("continuous", "binary", "missing"),
+    domainId = c("measurement", "feature engineering", "missing"),
+    startDay = c(NA_real_, NA_real_, NA_real_),
+    endDay = c(NA_real_, NA_real_, NA_real_),
+    isBinary = c("N", "Y", "N"),
+    missingMeansZero = c("N", "Y", "N")
+  )
+  makePlpData(
+    labels = labels,
+    folds = folds,
+    covariateData = makeCovariateData(covariates, covariateRef, analysisRef),
+    metaData = list()
+  )
+}
+
 createMissingData <- function(trainData, missingness, test = FALSE) {
   missingData <- list(
     labels = trainData$labels
@@ -86,19 +137,21 @@ createMissingData <- function(trainData, missingness, test = FALSE) {
   missingData$covariateData <- Andromeda::copyAndromeda(trainData$covariateData)
   rowIds <- missingData$labels$rowId
   nData <- floor(length(rowIds) * (1 - missingness))
-  covariateId <- rep(666, nData)
-  withr::with_seed(
-    1234,
-    covariateValue <- runif(n = nData)
-  )
-  Andromeda::appendToTable(
-    missingData$covariateData$covariates,
-    data.frame(
-      rowId = rowIds[1:nData],
-      covariateId = covariateId,
-      covariateValue = covariateValue
+  if (nData > 0L) {
+    covariateId <- rep(666, nData)
+    withr::with_seed(
+      1234,
+      covariateValue <- runif(n = nData)
     )
-  )
+    Andromeda::appendToTable(
+      missingData$covariateData$covariates,
+      data.frame(
+        rowId = rowIds[seq_len(nData)],
+        covariateId = covariateId,
+        covariateValue = covariateValue
+      )
+    )
+  }
   Andromeda::appendToTable(
     (missingData$covariateData$covariateRef),
     data.frame(
@@ -131,16 +184,23 @@ makeWideMissingImputationData <- function(
   test = FALSE
 ) {
   stopifnot(nFeatures > 0, missingness >= 0, missingness < 1)
-  out <- makeToyImputationData(n = n, seed = seed)
-  if (test) {
-    out$folds <- NULL
-  }
+  labels <- data.frame(rowId = seq_len(n))
+  folds <- if (!test) data.frame(rowId = labels$rowId, index = 1L) else NULL
+  baseCovs <- withr::with_seed(seed, {
+    data.frame(
+      rowId = rep(seq_len(n), each = 2),
+      covariateId = rep(c(10, 20), times = n),
+      covariateValue = as.vector(rbind(
+        runif(n),
+        stats::rbinom(n, size = 1, prob = 0.3)
+      ))
+    )
+  })
 
-  labels <- out$labels
   covariateIds <- seq_len(nFeatures) + 1000L
   nObserved <- max(1L, floor(n * (1 - missingness)))
 
-  covariates <- withr::with_seed(seed, {
+  extraCovs <- withr::with_seed(seed, {
     lapply(covariateIds, function(covariateId) {
       observedRows <- sort(sample(labels$rowId, nObserved, replace = FALSE))
       data.frame(
@@ -152,34 +212,28 @@ makeWideMissingImputationData <- function(
       dplyr::bind_rows()
   })
 
+  covariates <- rbind(baseCovs, extraCovs)
   covariateRef <- data.frame(
-    covariateId = covariateIds,
-    covariateName = paste0("contFeature", covariateIds),
-    analysisId = covariateIds,
-    conceptId = covariateIds
+    covariateId = c(10, 20, covariateIds),
+    covariateName = c("contFeature", "binFeature", paste0("contFeature", covariateIds)),
+    analysisId = c(10, 20, covariateIds),
+    conceptId = c(10, 20, covariateIds)
   )
   analysisRef <- data.frame(
-    analysisId = covariateIds,
-    analysisName = rep("continuous", length(covariateIds)),
-    domainId = rep("measurement", length(covariateIds)),
-    startDay = rep(NA_real_, length(covariateIds)),
-    endDay = rep(NA_real_, length(covariateIds)),
-    isBinary = rep("N", length(covariateIds)),
-    missingMeansZero = rep("N", length(covariateIds))
+    analysisId = c(10, 20, covariateIds),
+    analysisName = c("continuous", "binary", rep("continuous", length(covariateIds))),
+    domainId = c("measurement", "feature engineering", rep("measurement", length(covariateIds))),
+    startDay = rep(NA_real_, 2L + length(covariateIds)),
+    endDay = rep(NA_real_, 2L + length(covariateIds)),
+    isBinary = c("N", "Y", rep("N", length(covariateIds))),
+    missingMeansZero = c("N", "Y", rep("N", length(covariateIds)))
   )
-  Andromeda::appendToTable(
-    out$covariateData$covariates,
-    covariates
+  makePlpData(
+    labels = labels,
+    folds = folds,
+    covariateData = makeCovariateData(covariates, covariateRef, analysisRef),
+    metaData = list()
   )
-  Andromeda::appendToTable(
-    out$covariateData$covariateRef,
-    covariateRef
-  )
-  Andromeda::appendToTable(
-    out$covariateData$analysisRef,
-    analysisRef
-  )
-  out
 }
 
 skip_if_no_sklearn_iterative <- function() {

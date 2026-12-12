@@ -733,24 +733,38 @@ appendMissingIndicatorValues <- function(outputData, missingIndex, indicatorMap)
   if (nrow(indicatorMap) == 0) {
     return(outputData)
   }
-  indicatorRows <- missingIndex %>%
-    dplyr::inner_join(
-      indicatorMap,
-      by = c("covariateId" = "sourceCovariateId"),
-      copy = TRUE
-    ) %>%
-    dplyr::transmute(
-      rowId = .data$rowId,
-      covariateId = .data$indicatorCovariateId,
+  if (is.data.frame(missingIndex)) {
+    idx <- matchIds(missingIndex$covariateId, indicatorMap$sourceCovariateId)
+    keep <- !is.na(idx)
+    if (!any(keep)) {
+      return(outputData)
+    }
+    indicatorRows <- data.frame(
+      rowId = missingIndex$rowId[keep],
+      covariateId = indicatorMap$indicatorCovariateId[idx[keep]],
       covariateValue = 1
     )
+  } else {
+    indicatorRows <- missingIndex %>%
+      dplyr::inner_join(
+        indicatorMap,
+        by = c("covariateId" = "sourceCovariateId"),
+        copy = TRUE
+      ) %>%
+      dplyr::transmute(
+        rowId = .data$rowId,
+        covariateId = .data$indicatorCovariateId,
+        covariateValue = 1
+      )
+  }
   Andromeda::appendToTable(outputData$covariateData$covariates, indicatorRows)
   return(outputData)
 }
 
 addMissingIndicators <- function(outputData,
                                  featureEngineeringSettings,
-                                 done = FALSE) {
+                                 done = FALSE,
+                                 missingInfo = NULL) {
   if (!isTRUE(featureEngineeringSettings$addMissingIndicator)) {
     return(list(
       outputData = outputData,
@@ -760,7 +774,12 @@ addMissingIndicators <- function(outputData,
   missingThreshold <- featureEngineeringSettings$missingThreshold
 
   if (!done) {
-    sourceCovariateIds <- outputData$covariateData$missingInfo %>%
+    missingTable <- if (!is.null(missingInfo)) {
+      missingInfo
+    } else {
+      outputData$covariateData$missingInfo
+    }
+    sourceCovariateIds <- missingTable %>%
       dplyr::filter(.data$missing <= !!missingThreshold) %>%
       dplyr::pull(.data$covariateId) %>%
       unique()
@@ -918,60 +937,121 @@ appendSimpleImputedRows <- function(outputData,
     stop("Imputed values must contain columns covariateId and imputedValues")
   }
   rowIds <- sort(unique(rowIds))
+  nRows <- length(rowIds)
+  if (as.numeric(nRows) * as.numeric(nImputed) <= 5e5) {
+    covIds <- imputedValues$covariateId
+    existing <- withTempAndromedaTable(
+      outputData$covariateData,
+      "simprow",
+      data.frame(rowId = rowIds),
+      function(rowTbl) {
+        covariates %>%
+          dplyr::filter(.data$covariateId %in% !!covIds) %>%
+          dplyr::semi_join(rowTbl, by = "rowId") %>%
+          dplyr::select("rowId", "covariateId") %>%
+          dplyr::collect()
+      }
+    )
+    rowIdx <- matchIds(existing$rowId, rowIds)
+    colIdx <- matchIds(existing$covariateId, covIds)
+    valid <- !is.na(rowIdx) & !is.na(colIdx)
+    present <- matrix(FALSE, nrow = nRows, ncol = nImputed)
+    if (any(valid)) {
+      present[cbind(rowIdx[valid], colIdx[valid])] <- TRUE
+    }
+    missingLoc <- which(!present, arr.ind = TRUE)
+    if (nrow(missingLoc) > 0L) {
+      missingRowIds <- rowIds[missingLoc[, 1L]]
+      missingCovIds <- covIds[missingLoc[, 2L]]
+      rowsToAppend <- data.frame(
+        rowId = missingRowIds,
+        covariateId = missingCovIds,
+        covariateValue = imputedValues$imputedValues[missingLoc[, 2L]]
+      )
+      if (!is.null(indicatorMap) && nrow(indicatorMap) > 0L) {
+        indIdx <- matchIds(missingCovIds, indicatorMap$sourceCovariateId)
+        keepInd <- !is.na(indIdx)
+        if (any(keepInd)) {
+          indicatorRows <- data.frame(
+            rowId = missingRowIds[keepInd],
+            covariateId = indicatorMap$indicatorCovariateId[indIdx[keepInd]],
+            covariateValue = 1
+          )
+          rowsToAppend <- rbind(rowsToAppend, indicatorRows)
+        }
+      }
+      Andromeda::appendToTable(outputData$covariateData$covariates, rowsToAppend)
+    }
+    return(invisible(NULL))
+  }
+
   if (is.null(tempData)) {
     tempData <- outputData$covariateData
   }
-  tempData$tmpSimpleImputeRowIds <- data.frame(rowId = rowIds)
-  on.exit(tempData$tmpSimpleImputeRowIds <- NULL, add = TRUE)
-  tempData$tmpSimpleImputeValues <- imputedValues %>%
-    dplyr::select("covariateId", "imputedValues")
-  on.exit(tempData$tmpSimpleImputeValues <- NULL, add = TRUE)
-
-  candidatePairs <- tempData$tmpSimpleImputeRowIds %>%
-    dplyr::mutate(joinKey = 1L) %>%
-    dplyr::inner_join(
-      tempData$tmpSimpleImputeValues %>%
-        dplyr::transmute(
-          covariateId = .data$covariateId,
-          imputedValues = .data$imputedValues,
-          joinKey = 1L
-        ),
-      by = "joinKey"
-    ) %>%
-    dplyr::select(-"joinKey")
-  # stored once: covariates can be the table the imputed rows are appended to,
-  # and the indicators below need the pairs that were missing before
-  tempData$tmpSimpleImputeMissing <- candidatePairs %>%
-    dplyr::anti_join(
-      covariates %>%
-        dplyr::select("rowId", "covariateId"),
-      by = c("rowId", "covariateId")
-    )
-  on.exit(tempData$tmpSimpleImputeMissing <- NULL, add = TRUE)
-  missingPairs <- tempData$tmpSimpleImputeMissing
-  imputedRows <- missingPairs %>%
-    dplyr::transmute(
-      rowId = .data$rowId,
-      covariateId = .data$covariateId,
-      covariateValue = .data$imputedValues
-    )
-  Andromeda::appendToTable(outputData$covariateData$covariates, imputedRows)
-  if (!is.null(indicatorMap) && nrow(indicatorMap) > 0) {
-    tempData$tmpSimpleImputeIndicators <- indicatorMap %>%
-      dplyr::select("sourceCovariateId", "indicatorCovariateId")
-    on.exit(tempData$tmpSimpleImputeIndicators <- NULL, add = TRUE)
-    indicatorRows <- missingPairs %>%
-      dplyr::inner_join(
-        tempData$tmpSimpleImputeIndicators,
-        by = c("covariateId" = "sourceCovariateId")
-      ) %>%
-      dplyr::transmute(
-        rowId = .data$rowId,
-        covariateId = .data$indicatorCovariateId,
-        covariateValue = 1
-      )
-    Andromeda::appendToTable(outputData$covariateData$covariates, indicatorRows)
+  hasIndicators <- !is.null(indicatorMap) && nrow(indicatorMap) > 0
+  indDf <- if (hasIndicators) {
+    indicatorMap %>% dplyr::select("sourceCovariateId", "indicatorCovariateId")
+  } else {
+    NULL
   }
+  withTempAndromedaTables(
+    tempData,
+    list(
+      simprows = data.frame(rowId = rowIds),
+      simpvals = imputedValues %>% dplyr::select("covariateId", "imputedValues"),
+      simpind = indDf
+    ),
+    function(tbls) {
+      candidatePairs <- tbls$simprows %>%
+        dplyr::mutate(joinKey = 1L) %>%
+        dplyr::inner_join(
+          tbls$simpvals %>%
+            dplyr::transmute(
+              covariateId = .data$covariateId,
+              imputedValues = .data$imputedValues,
+              joinKey = 1L
+            ),
+          by = "joinKey"
+        ) %>%
+        dplyr::select(-"joinKey")
+      # stored once: covariates can be the table the imputed rows are appended to,
+      # and the indicators below need the pairs that were missing before
+      missingName <- allocateTempAndromedaName(tempData, "simpmiss")
+      tempData[[missingName]] <- candidatePairs %>%
+        dplyr::anti_join(
+          covariates %>%
+            dplyr::select("rowId", "covariateId"),
+          by = c("rowId", "covariateId")
+        )
+      on.exit(
+        if (Andromeda::isValidAndromeda(tempData)) {
+          tempData[[missingName]] <- NULL
+        },
+        add = TRUE
+      )
+      missingPairs <- tempData[[missingName]]
+      imputedRows <- missingPairs %>%
+        dplyr::transmute(
+          rowId = .data$rowId,
+          covariateId = .data$covariateId,
+          covariateValue = .data$imputedValues
+        )
+      Andromeda::appendToTable(outputData$covariateData$covariates, imputedRows)
+      if (hasIndicators) {
+        indicatorRows <- missingPairs %>%
+          dplyr::inner_join(
+            tbls$simpind,
+            by = c("covariateId" = "sourceCovariateId")
+          ) %>%
+          dplyr::transmute(
+            rowId = .data$rowId,
+            covariateId = .data$indicatorCovariateId,
+            covariateValue = 1
+          )
+        Andromeda::appendToTable(outputData$covariateData$covariates, indicatorRows)
+      }
+    }
+  )
   invisible(NULL)
 }
 
@@ -991,15 +1071,19 @@ simpleImpute <- function(trainData, featureEngineeringSettings, done = FALSE) {
       featureEngineeringSettings$method, " and missing threshold: ",
       featureEngineeringSettings$missingThreshold)
     missingInfo <- extractMissingInfo(outputData)
-    outputData$covariateData$missingInfo <- missingInfo$missingInfo
+    missingInfoDf <- as.data.frame(missingInfo$missingInfo)
     continuousFeatures <- missingInfo$continuousFeatures
-    on.exit(outputData$covariateData$missingInfo <- NULL, add = TRUE)
     missingThreshold <- featureEngineeringSettings$missingThreshold
 
     removeCovariatesAboveMissingThreshold(
-      outputData$covariateData, missingInfo$missingInfo, missingThreshold
+      outputData$covariateData, missingInfoDf, missingThreshold
     )
-    missingIndicatorResults <- addMissingIndicators(outputData, featureEngineeringSettings, done = FALSE)
+    missingIndicatorResults <- addMissingIndicators(
+      outputData,
+      featureEngineeringSettings,
+      done = FALSE,
+      missingInfo = missingInfoDf
+    )
     outputData <- missingIndicatorResults$outputData
     featureEngineeringSettings <- missingIndicatorResults$featureEngineeringSettings
 
@@ -1032,20 +1116,13 @@ simpleImpute <- function(trainData, featureEngineeringSettings, done = FALSE) {
       rowIds = trainData$labels$rowId,
       indicatorMap = indicatorMap
     )
-    attr(featureEngineeringSettings, "missingInfo") <-
-      outputData$covariateData$missingInfo %>%
-      dplyr::collect()
+    attr(featureEngineeringSettings, "missingInfo") <- missingInfoDf
     attr(featureEngineeringSettings, "imputer") <- as.data.frame(imputedValues)
     done <- TRUE
   } else {
     ParallelLogger::logInfo("Applying imputation to test data with simpleImputer
       using method: ", featureEngineeringSettings$method, " and missing threshold: ",
       featureEngineeringSettings$missingThreshold)
-    outputData$covariateData$missingInfo <- attr(
-      featureEngineeringSettings,
-      "missingInfo"
-    )
-    on.exit(outputData$covariateData$missingInfo <- NULL, add = TRUE)
     missingThreshold <- featureEngineeringSettings$missingThreshold
     removeCovariatesAboveMissingThreshold(
       outputData$covariateData, attr(featureEngineeringSettings, "missingInfo"), missingThreshold
@@ -1093,6 +1170,40 @@ simpleImpute <- function(trainData, featureEngineeringSettings, done = FALSE) {
 }
 
 
+getIndicatorCovariateIds <- function(featureEngineeringSettings) {
+  if (!isTRUE(featureEngineeringSettings$addMissingIndicator)) {
+    return(numeric(0))
+  }
+  indicatorInfo <- attr(featureEngineeringSettings, "missingIndicatorInfo")
+  if (is.null(indicatorInfo) || is.null(indicatorInfo$map) || nrow(indicatorInfo$map) == 0L) {
+    return(numeric(0))
+  }
+  unique(indicatorInfo$map$indicatorCovariateId)
+}
+
+extractImputerPredictorIds <- function(imputers) {
+  if (is.null(imputers) || length(imputers) == 0L) {
+    return(numeric(0))
+  }
+  ids <- unlist(lapply(imputers, function(imp) {
+    if (is.null(imp)) {
+      return(NULL)
+    }
+    cc <- imp$coefficients
+    if (is.data.frame(cc)) {
+      return(cc$covariateId)
+    }
+    if (length(cc) > 0L) {
+      return(as.data.frame(dplyr::bind_rows(cc))$covariateId)
+    }
+    NULL
+  }), use.names = FALSE)
+  if (is.null(ids) || length(ids) == 0L) {
+    return(numeric(0))
+  }
+  unique(ids)
+}
+
 #' @title Imputation
 #' @description This function does single imputation with predictive mean matching
 #' @param trainData The data to impute: the training data, or new data when
@@ -1110,73 +1221,197 @@ iterativeImpute <- function(trainData, featureEngineeringSettings, done = FALSE)
       featureEngineeringSettings$missingThreshold, " and method settings: ",
       featureEngineeringSettings$methodSettings)
     missingInfo <- extractMissingInfo(outputData)
-    outputData$covariateData$missingInfo <- missingInfo$missingInfo
+    missingInfoDf <- as.data.frame(missingInfo$missingInfo)
     continuousFeatures <- missingInfo$continuousFeatures
-    on.exit(outputData$covariateData$missingInfo <- NULL, add = TRUE)
     missingThreshold <- featureEngineeringSettings$missingThreshold
 
     removeCovariatesAboveMissingThreshold(
-      outputData$covariateData, missingInfo$missingInfo, missingThreshold
+      outputData$covariateData, missingInfoDf, missingThreshold
     )
-    missingIndicatorResults <- addMissingIndicators(outputData, featureEngineeringSettings, done = FALSE)
+    missingIndicatorResults <- addMissingIndicators(
+      outputData,
+      featureEngineeringSettings,
+      done = FALSE,
+      missingInfo = missingInfoDf
+    )
     outputData <- missingIndicatorResults$outputData
     featureEngineeringSettings <- missingIndicatorResults$featureEngineeringSettings
 
-    numericData <- separateFeatures(outputData, continuousFeatures)
-    on.exit(Andromeda::close(numericData), add = TRUE)
-
-    numericData <- initializeImputation(numericData, "mean",
-      labels = outputData$labels
-    )
-    attr(featureEngineeringSettings, "initialValues") <- numericData$covariates %>%
-      dplyr::group_by(.data$covariateId) %>%
-      dplyr::summarise(initialValue = mean(.data$covariateValue, na.rm = TRUE)) %>%
-      dplyr::collect()
-    if (isTRUE(featureEngineeringSettings$addMissingIndicator)) {
-      indicatorInfo <- attr(featureEngineeringSettings, "missingIndicatorInfo")
-      if (!is.null(indicatorInfo) &&
-        !is.null(indicatorInfo$map) &&
-        nrow(indicatorInfo$map) > 0) {
-        outputData <- appendMissingIndicatorValues(
-          outputData = outputData,
-          missingIndex = numericData$missingIndex,
-          indicatorMap = indicatorInfo$map
-        )
-      }
+    indicatorCovariateIds <- getIndicatorCovariateIds(featureEngineeringSettings)
+    excludeBinIds <- unique(c(continuousFeatures, indicatorCovariateIds))
+    allRowIds <- outputData$labels$rowId
+    nGrid <- as.double(length(allRowIds)) * as.double(length(continuousFeatures))
+    nBin <- if (nGrid <= 5e5 && length(allRowIds) > 0L) {
+      outputData$covariateData$covariates %>%
+        dplyr::filter(!.data$covariateId %in% !!excludeBinIds) %>%
+        dplyr::tally() %>%
+        dplyr::pull()
+    } else {
+      Inf
     }
-    # add imputed values in data
-    iterativeImputeResults <- iterativeChainedImpute(numericData,
-      outputData,
-      featureEngineeringSettings,
-      direction = "ascending",
-      iterations = featureEngineeringSettings$methodSettings$iterations
-    )
 
-    Andromeda::appendToTable(
-      outputData$covariateData$covariates,
-      iterativeImputeResults$numericData$imputedCovariates %>%
-        dplyr::filter(is.na(.data$covariateValue)) %>%
-        dplyr::mutate(covariateValue = .data$imputedValue) %>%
-        dplyr::select(-c("imputedValue"))
-    )
+    if (nGrid <= 5e5 && nBin <= 5e5) {
+      numCovDf <- if (length(continuousFeatures) > 0L && length(allRowIds) > 0L) {
+        withTempAndromedaTable(
+          outputData$covariateData,
+          "iterrow",
+          data.frame(rowId = allRowIds),
+          function(rowTbl) {
+            outputData$covariateData$covariates %>%
+              dplyr::filter(.data$covariateId %in% !!continuousFeatures) %>%
+              dplyr::semi_join(rowTbl, by = "rowId") %>%
+              dplyr::select("rowId", "covariateId", "covariateValue") %>%
+              dplyr::collect()
+          }
+        )
+      } else {
+        data.frame(rowId = numeric(0), covariateId = numeric(0), covariateValue = numeric(0))
+      }
 
+      if (nrow(numCovDf) == 0L || length(allRowIds) == 0L) {
+        attr(featureEngineeringSettings, "initialValues") <- data.frame(
+          covariateId = numeric(0),
+          initialValue = numeric(0)
+        )
+        attr(featureEngineeringSettings, "missingInfo") <- missingInfoDf
+        attr(featureEngineeringSettings, "imputer") <- list()
+        attr(featureEngineeringSettings, "kdeEstimates") <- list()
+        done <- TRUE
+      } else {
+        allColumnIds <- sort(unique(numCovDf$covariateId))
+        completeIds <- expand.grid(rowId = allRowIds, covariateId = allColumnIds)
+        covGrid <- merge(completeIds, numCovDf, by = c("rowId", "covariateId"), all.x = TRUE)
 
-    attr(featureEngineeringSettings, "missingInfo") <-
-      outputData$covariateData$missingInfo %>%
-      dplyr::collect()
-    attr(featureEngineeringSettings, "imputer") <- iterativeImputeResults$modelInfo
-    attr(featureEngineeringSettings, "kdeEstimates") <- iterativeImputeResults$kdeEstimates
-    done <- TRUE
+        initMeans <- vapply(
+          allColumnIds,
+          function(cid) mean(covGrid$covariateValue[covGrid$covariateId == cid], na.rm = TRUE),
+          numeric(1)
+        )
+        initValuesDf <- data.frame(covariateId = allColumnIds, initialValue = initMeans)
+        attr(featureEngineeringSettings, "initialValues") <- initValuesDf
+
+        missingMask <- is.na(covGrid$covariateValue)
+        covGrid$imputedValue <- covGrid$covariateValue
+        if (any(missingMask)) {
+          covGrid$imputedValue[missingMask] <- initMeans[matchIds(covGrid$covariateId[missingMask], allColumnIds)]
+        }
+        missingIndexDf <- covGrid[missingMask, c("rowId", "covariateId"), drop = FALSE]
+
+        # Snapshot predictor covariates BEFORE appending missingness indicators so
+        # newly added missingness indicators never leak into PMM predictors.
+        binCovDf <- if (nrow(missingIndexDf) > 0L) {
+          withTempAndromedaTable(
+            outputData$covariateData,
+            "iterbinrow",
+            data.frame(rowId = allRowIds),
+            function(rowTbl) {
+              outputData$covariateData$covariates %>%
+                dplyr::filter(!.data$covariateId %in% !!excludeBinIds) %>%
+                dplyr::semi_join(rowTbl, by = "rowId") %>%
+                dplyr::select("rowId", "covariateId", "covariateValue") %>%
+                dplyr::collect()
+            }
+          )
+        } else {
+          data.frame(rowId = numeric(0), covariateId = numeric(0), covariateValue = numeric(0))
+        }
+
+        if (isTRUE(featureEngineeringSettings$addMissingIndicator)) {
+          indicatorInfo <- attr(featureEngineeringSettings, "missingIndicatorInfo")
+          if (!is.null(indicatorInfo) &&
+            !is.null(indicatorInfo$map) &&
+            nrow(indicatorInfo$map) > 0) {
+            outputData <- appendMissingIndicatorValues(
+              outputData = outputData,
+              missingIndex = missingIndexDf,
+              indicatorMap = indicatorInfo$map
+            )
+          }
+        }
+
+        if (nrow(missingIndexDf) > 0L) {
+          numericState <- list(
+            covGrid = covGrid,
+            missingIndex = missingIndexDf,
+            binaryCovariates = binCovDf
+          )
+          iterativeImputeResults <- iterativeChainedImpute(
+            numericState,
+            outputData,
+            featureEngineeringSettings,
+            direction = "ascending",
+            iterations = featureEngineeringSettings$methodSettings$iterations
+          )
+          finalGrid <- iterativeImputeResults$numericData$covGrid
+          imputedRowsDf <- finalGrid[is.na(finalGrid$covariateValue), c("rowId", "covariateId", "imputedValue"), drop = FALSE]
+          if (nrow(imputedRowsDf) > 0L) {
+            names(imputedRowsDf)[3L] <- "covariateValue"
+            Andromeda::appendToTable(outputData$covariateData$covariates, imputedRowsDf)
+          }
+          attr(featureEngineeringSettings, "imputer") <- iterativeImputeResults$modelInfo
+          attr(featureEngineeringSettings, "kdeEstimates") <- iterativeImputeResults$kdeEstimates
+        } else {
+          attr(featureEngineeringSettings, "imputer") <- list()
+          attr(featureEngineeringSettings, "kdeEstimates") <- list()
+        }
+
+        attr(featureEngineeringSettings, "missingInfo") <- missingInfoDf
+        done <- TRUE
+      }
+    } else {
+      # Out-of-core DuckDB path for large CDMs
+      numericData <- separateFeatures(
+        outputData,
+        continuousFeatures,
+        excludeCovariateIds = indicatorCovariateIds
+      )
+      on.exit(Andromeda::close(numericData), add = TRUE)
+
+      numericData <- initializeImputation(
+        numericData,
+        "mean",
+        labels = outputData$labels
+      )
+      attr(featureEngineeringSettings, "initialValues") <- numericData$covariates %>%
+        dplyr::group_by(.data$covariateId) %>%
+        dplyr::summarise(initialValue = mean(.data$covariateValue, na.rm = TRUE)) %>%
+        dplyr::collect()
+      if (isTRUE(featureEngineeringSettings$addMissingIndicator)) {
+        indicatorInfo <- attr(featureEngineeringSettings, "missingIndicatorInfo")
+        if (!is.null(indicatorInfo) &&
+          !is.null(indicatorInfo$map) &&
+          nrow(indicatorInfo$map) > 0) {
+          outputData <- appendMissingIndicatorValues(
+            outputData = outputData,
+            missingIndex = numericData$missingIndex,
+            indicatorMap = indicatorInfo$map
+          )
+        }
+      }
+      iterativeImputeResults <- iterativeChainedImpute(
+        numericData,
+        outputData,
+        featureEngineeringSettings,
+        direction = "ascending",
+        iterations = featureEngineeringSettings$methodSettings$iterations
+      )
+      Andromeda::appendToTable(
+        outputData$covariateData$covariates,
+        iterativeImputeResults$numericData$imputedCovariates %>%
+          dplyr::filter(is.na(.data$covariateValue)) %>%
+          dplyr::mutate(covariateValue = .data$imputedValue) %>%
+          dplyr::select(-c("imputedValue"))
+      )
+      attr(featureEngineeringSettings, "missingInfo") <- missingInfoDf
+      attr(featureEngineeringSettings, "imputer") <- iterativeImputeResults$modelInfo
+      attr(featureEngineeringSettings, "kdeEstimates") <- iterativeImputeResults$kdeEstimates
+      done <- TRUE
+    }
   } else {
     ParallelLogger::logInfo("Applying imputation to test data with iterativeImputer
       using method: ", featureEngineeringSettings$method, " and missing threshold: ",
       featureEngineeringSettings$missingThreshold)
     # remove data with more than missingThreshold
-    outputData$covariateData$missingInfo <- attr(
-      featureEngineeringSettings,
-      "missingInfo"
-    )
-    on.exit(outputData$covariateData$missingInfo <- NULL, add = TRUE)
     missingThreshold <- featureEngineeringSettings$missingThreshold
     # the same missing-threshold rule as training, so the covariates that are
     # not imputed are the same too
@@ -1189,126 +1424,266 @@ iterativeImpute <- function(trainData, featureEngineeringSettings, done = FALSE)
 
     # Use the numeric features seen in training, as columns can be absent from this batch.
     initValues <- attr(featureEngineeringSettings, "initialValues")
+    imputers <- attr(featureEngineeringSettings, "imputer")
+    indicatorCovariateIds <- getIndicatorCovariateIds(featureEngineeringSettings)
     continuousFeatures <- unique(c(
-      as.numeric(names(attr(featureEngineeringSettings, "imputer"))),
+      as.numeric(names(imputers)),
       as.numeric(initValues$covariateId)
     ))
-    # the working tables are removed when numericData is closed
-    numericData <- separateFeatures(outputData, continuousFeatures)
-    on.exit(Andromeda::close(numericData), add = TRUE)
-    # impute missing values
     allRowIds <- outputData$labels$rowId
-    allColumnIds <- sort(continuousFeatures)
-    completeIds <- expand.grid(rowId = allRowIds, covariateId = allColumnIds)
-    # now we have NAs for missing combinations
-    numericData$covariates <- merge(completeIds, numericData$covariates,
-      all.x = TRUE
-    )
+    if (length(continuousFeatures) > 0L && length(allRowIds) > 0L) {
+      allColumnIds <- sort(continuousFeatures)
+      neededPredIds <- extractImputerPredictorIds(imputers)
+      neededBinPredIds <- setdiff(neededPredIds, c(allColumnIds, indicatorCovariateIds))
+      nGrid <- as.double(length(allRowIds)) * as.double(length(allColumnIds))
 
-    # get index of NAs for every feature to be imputed
-    numericData$missingIndex <- numericData$covariates %>%
-      dplyr::filter(is.na(.data$covariateValue)) %>%
-      dplyr::select(-c("covariateValue"))
-    if (isTRUE(featureEngineeringSettings$addMissingIndicator)) {
-      indicatorInfo <- attr(featureEngineeringSettings, "missingIndicatorInfo")
-      if (!is.null(indicatorInfo) &&
-        !is.null(indicatorInfo$map) &&
-        nrow(indicatorInfo$map) > 0) {
-        outputData <- appendMissingIndicatorValues(
-          outputData = outputData,
-          missingIndex = numericData$missingIndex,
-          indicatorMap = indicatorInfo$map
+      if (nGrid <= 5e5) {
+        numCovDf <- withTempAndromedaTable(
+          outputData$covariateData,
+          "iterapplyrow",
+          data.frame(rowId = allRowIds),
+          function(rowTbl) {
+            outputData$covariateData$covariates %>%
+              dplyr::filter(.data$covariateId %in% !!allColumnIds) %>%
+              dplyr::semi_join(rowTbl, by = "rowId") %>%
+              dplyr::select("rowId", "covariateId", "covariateValue") %>%
+              dplyr::collect()
+          }
         )
-      }
-    }
+        completeIds <- expand.grid(rowId = allRowIds, covariateId = allColumnIds)
+        covGrid <- merge(completeIds, numCovDf, by = c("rowId", "covariateId"), all.x = TRUE)
 
-    if (is.null(initValues)) {
-      initValues <- numericData$covariates %>%
-        dplyr::group_by(.data$covariateId) %>%
-        dplyr::summarise(initialValue = mean(.data$covariateValue, na.rm = TRUE)) %>%
-        dplyr::collect()
-    }
-    numericData$imputedCovariates <- numericData$covariates %>%
-      dplyr::left_join(initValues, by = "covariateId", copy = TRUE) %>%
-      dplyr::mutate(
-        imputedValue = ifelse(
-          is.na(.data$covariateValue),
-          .data$initialValue,
-          .data$covariateValue
-        )
-      ) %>%
-      dplyr::select(-"initialValue")
+        missingMask <- is.na(covGrid$covariateValue)
+        missingIndexDf <- covGrid[missingMask, c("rowId", "covariateId"), drop = FALSE]
 
+        # Collect only the non-zero binary predictors referenced by fitted imputers,
+        # BEFORE appending missingness indicators.
+        varsToImpute <- unique(missingIndexDf$covariateId)
+        binCovDf <- if (length(varsToImpute) > 0L && length(neededBinPredIds) > 0L) {
+          allMissRowIds <- unique(missingIndexDf$rowId)
+          withTempAndromedaTables(
+            outputData$covariateData,
+            list(
+              missrows = data.frame(rowId = allMissRowIds),
+              binpreds = data.frame(covariateId = neededBinPredIds)
+            ),
+            function(tbls) {
+              outputData$covariateData$covariates %>%
+                dplyr::semi_join(tbls$binpreds, by = "covariateId") %>%
+                dplyr::semi_join(tbls$missrows, by = "rowId") %>%
+                dplyr::select("rowId", "covariateId", "covariateValue") %>%
+                dplyr::collect()
+            }
+          )
+        } else {
+          data.frame(rowId = numeric(0), covariateId = numeric(0), covariateValue = numeric(0))
+        }
 
-    varsToImpute <- numericData$missingIndex %>%
-      dplyr::pull(.data$covariateId) %>%
-      unique()
-    baseSeed <- pmmBaseSeed(featureEngineeringSettings)
-    modelIndex <- 0
-    for (varId in varsToImpute) {
-      modelIndex <- modelIndex + 1
-      varName <- outputData$covariateData$covariateRef %>%
-        dplyr::filter(.data$covariateId == varId) %>%
-        dplyr::pull(.data$covariateName)
-      ParallelLogger::logInfo("Imputing variable: ", varName)
-      numericData$y <- numericData$covariates %>%
-        dplyr::filter(.data$covariateId == varId) %>%
-        dplyr::mutate(y = .data$covariateValue) %>%
-        dplyr::select("y", "rowId")
-      missRowIds <- numericData$y %>%
-        dplyr::filter(is.na(.data$y)) %>%
-        dplyr::pull(.data$rowId)
-      numericData$xMiss <- imputationPredictors(numericData, varId) %>%
-        dplyr::filter(.data$rowId %in% !!missRowIds)
-
-      imputer <-
-        attr(featureEngineeringSettings, "imputer")[[as.character(varId)]]
-      if (is.null(imputer)) {
-        # Complete in training so no PMM model exists; keep the initial value.
-        next
-      }
-      varStart <- Sys.time()
-      kPmm <- featureEngineeringSettings$methodSettings$k
-      if (is.null(kPmm)) {
-        kPmm <- 5
-      }
-      nMissRows <- length(missRowIds)
-      nDonors <- if (!is.null(imputer$predictions)) nrow(imputer$predictions) else 0
-      pmmResults <- pmmPredict(numericData, k = kPmm, imputer, seed = pmmModelSeed(baseSeed, modelIndex))
-      varDelta <- Sys.time() - varStart
-      varNameSafe <- if (length(varName) == 0 || is.na(varName[1])) as.character(varId) else varName[1]
-      ParallelLogger::logInfo(
-        "PMM predict for variable ", varNameSafe,
-        " (covariateId=", varId, "): missing=", nMissRows,
-        ", donors=", nDonors, ", k=", kPmm,
-        ", time=", signif(varDelta, 3), " ", attr(varDelta, "units")
-      )
-
-      # update imputations in data
-      numericData$imputedValues <- pmmResults$imputedValues
-      numericData$imputedCovariates <- numericData$imputedCovariates %>%
-        dplyr::left_join(numericData$imputedValues,
-          by = "rowId",
-          suffix = c("", ".new")
-        ) %>%
-        dplyr::mutate(
-          imputedValue =
-            dplyr::if_else(.data$covariateId == varId &&
-              !is.na(.data$imputedValue.new),
-            .data$imputedValue.new,
-            .data$imputedValue
+        if (isTRUE(featureEngineeringSettings$addMissingIndicator)) {
+          indicatorInfo <- attr(featureEngineeringSettings, "missingIndicatorInfo")
+          if (!is.null(indicatorInfo) &&
+            !is.null(indicatorInfo$map) &&
+            nrow(indicatorInfo$map) > 0) {
+            outputData <- appendMissingIndicatorValues(
+              outputData = outputData,
+              missingIndex = missingIndexDf,
+              indicatorMap = indicatorInfo$map
             )
-        ) %>%
-        dplyr::select(-"imputedValue.new")
+          }
+        }
+
+        if (is.null(initValues)) {
+          initValues <- data.frame(
+            covariateId = allColumnIds,
+            initialValue = vapply(
+              allColumnIds,
+              function(cid) mean(covGrid$covariateValue[covGrid$covariateId == cid], na.rm = TRUE),
+              numeric(1)
+            )
+          )
+        }
+        covGrid$imputedValue <- covGrid$covariateValue
+        if (any(missingMask)) {
+          covGrid$imputedValue[missingMask] <- initValues$initialValue[
+            matchIds(covGrid$covariateId[missingMask], initValues$covariateId)
+          ]
+        }
+
+        if (length(varsToImpute) > 0L) {
+          covRefDf <- outputData$covariateData$covariateRef %>%
+            dplyr::filter(.data$covariateId %in% !!varsToImpute) %>%
+            dplyr::select("covariateId", "covariateName") %>%
+            dplyr::collect()
+
+          baseSeed <- pmmBaseSeed(featureEngineeringSettings)
+          modelIndex <- 0
+          for (varId in varsToImpute) {
+            modelIndex <- modelIndex + 1
+            varName <- covRefDf$covariateName[covRefDf$covariateId == varId]
+            ParallelLogger::logInfo("Imputing variable: ", varName)
+
+            imputer <- imputers[[as.character(varId)]]
+            if (is.null(imputer)) {
+              # Complete in training so no PMM model exists; keep the initial value.
+              next
+            }
+            missRowIds <- covGrid$rowId[covGrid$covariateId == varId & is.na(covGrid$covariateValue)]
+            otherCont <- covGrid[
+              covGrid$covariateId != varId & covGrid$rowId %in% missRowIds,
+              c("rowId", "covariateId", "imputedValue"),
+              drop = FALSE
+            ]
+            names(otherCont)[3L] <- "covariateValue"
+            otherBin <- binCovDf[binCovDf$rowId %in% missRowIds, , drop = FALSE]
+            xMissDf <- rbind(otherCont, otherBin)
+
+            varStart <- Sys.time()
+            kPmm <- featureEngineeringSettings$methodSettings$k
+            if (is.null(kPmm)) {
+              kPmm <- 5
+            }
+            nMissRows <- length(missRowIds)
+            nDonors <- if (!is.null(imputer$predictions)) nrow(imputer$predictions) else 0
+            pmmResults <- pmmPredict(
+              list(xMiss = xMissDf, missRowIds = missRowIds),
+              k = kPmm,
+              imputer = imputer,
+              seed = pmmModelSeed(baseSeed, modelIndex)
+            )
+            varDelta <- Sys.time() - varStart
+            varNameSafe <- if (length(varName) == 0 || is.na(varName[1])) as.character(varId) else varName[1]
+            ParallelLogger::logInfo(
+              "PMM predict for variable ", varNameSafe,
+              " (covariateId=", varId, "): missing=", nMissRows,
+              ", donors=", nDonors, ", k=", kPmm,
+              ", time=", signif(varDelta, 3), " ", attr(varDelta, "units")
+            )
+
+            # update imputations in data
+            impVals <- pmmResults$imputedValues
+            if (nrow(impVals) > 0L) {
+              varRows <- which(covGrid$covariateId == varId)
+              m <- matchIds(covGrid$rowId[varRows], impVals$rowId)
+              upd <- !is.na(m) & !is.na(impVals$imputedValue[m])
+              if (any(upd)) {
+                covGrid$imputedValue[varRows[upd]] <- impVals$imputedValue[m[upd]]
+              }
+            }
+          }
+        }
+
+        imputedRowsDf <- covGrid[is.na(covGrid$covariateValue), c("rowId", "covariateId", "imputedValue"), drop = FALSE]
+        if (nrow(imputedRowsDf) > 0L) {
+          names(imputedRowsDf)[3L] <- "covariateValue"
+          Andromeda::appendToTable(outputData$covariateData$covariates, imputedRowsDf)
+        }
+      } else {
+        # Out-of-core DuckDB path for large test cohorts
+        numericData <- separateFeatures(
+          outputData,
+          allColumnIds,
+          excludeCovariateIds = indicatorCovariateIds,
+          keepBinaryIds = neededBinPredIds
+        )
+        on.exit(Andromeda::close(numericData), add = TRUE)
+        completeIds <- expand.grid(rowId = allRowIds, covariateId = allColumnIds)
+        numericData$covariates <- merge(completeIds, numericData$covariates, all.x = TRUE)
+        numericData$missingIndex <- numericData$covariates %>%
+          dplyr::filter(is.na(.data$covariateValue)) %>%
+          dplyr::select(-c("covariateValue"))
+        if (isTRUE(featureEngineeringSettings$addMissingIndicator)) {
+          indicatorInfo <- attr(featureEngineeringSettings, "missingIndicatorInfo")
+          if (!is.null(indicatorInfo) &&
+            !is.null(indicatorInfo$map) &&
+            nrow(indicatorInfo$map) > 0) {
+            outputData <- appendMissingIndicatorValues(
+              outputData = outputData,
+              missingIndex = numericData$missingIndex,
+              indicatorMap = indicatorInfo$map
+            )
+          }
+        }
+        if (is.null(initValues)) {
+          initValues <- numericData$covariates %>%
+            dplyr::group_by(.data$covariateId) %>%
+            dplyr::summarise(initialValue = mean(.data$covariateValue, na.rm = TRUE)) %>%
+            dplyr::collect()
+        }
+        numericData$imputedCovariates <- numericData$covariates %>%
+          dplyr::left_join(initValues, by = "covariateId", copy = TRUE) %>%
+          dplyr::mutate(
+            imputedValue = ifelse(
+              is.na(.data$covariateValue),
+              .data$initialValue,
+              .data$covariateValue
+            )
+          ) %>%
+          dplyr::select(-"initialValue")
+        varsToImpute <- numericData$missingIndex %>%
+          dplyr::pull(.data$covariateId) %>%
+          unique()
+        baseSeed <- pmmBaseSeed(featureEngineeringSettings)
+        modelIndex <- 0
+        for (varId in varsToImpute) {
+          modelIndex <- modelIndex + 1
+          varName <- outputData$covariateData$covariateRef %>%
+            dplyr::filter(.data$covariateId == varId) %>%
+            dplyr::pull(.data$covariateName)
+          ParallelLogger::logInfo("Imputing variable: ", varName)
+          imputer <- imputers[[as.character(varId)]]
+          if (is.null(imputer)) {
+            next
+          }
+          missRowIds <- numericData$covariates %>%
+            dplyr::filter(.data$covariateId == !!varId, is.na(.data$covariateValue)) %>%
+            dplyr::pull(.data$rowId)
+          xMissTbl <- withTempAndromedaTable(
+            numericData,
+            "pmmmiss",
+            data.frame(rowId = missRowIds),
+            function(missTbl) {
+              imputationPredictors(numericData, varId) %>%
+                dplyr::semi_join(missTbl, by = "rowId") %>%
+                dplyr::collect()
+            }
+          )
+          kPmm <- featureEngineeringSettings$methodSettings$k
+          if (is.null(kPmm)) {
+            kPmm <- 5
+          }
+          pmmResults <- pmmPredict(
+            list(xMiss = xMissTbl, missRowIds = missRowIds),
+            k = kPmm,
+            imputer = imputer,
+            seed = pmmModelSeed(baseSeed, modelIndex)
+          )
+          withTempAndromedaTable(
+            numericData,
+            "pmmimp",
+            pmmResults$imputedValues,
+            function(impTbl) {
+              numericData$imputedCovariates <- numericData$imputedCovariates %>%
+                dplyr::left_join(impTbl, by = "rowId", suffix = c("", ".new")) %>%
+                dplyr::mutate(
+                  imputedValue = dplyr::if_else(
+                    .data$covariateId == !!varId & !is.na(.data$imputedValue.new),
+                    .data$imputedValue.new,
+                    .data$imputedValue
+                  )
+                ) %>%
+                dplyr::select(-"imputedValue.new")
+            }
+          )
+        }
+        Andromeda::appendToTable(
+          outputData$covariateData$covariates,
+          numericData$imputedCovariates %>%
+            dplyr::filter(is.na(.data$covariateValue)) %>%
+            dplyr::mutate(covariateValue = .data$imputedValue) %>%
+            dplyr::select(-c("imputedValue"))
+        )
+      }
     }
-    # add imputed values in data
-    Andromeda::appendToTable(
-      outputData$covariateData$covariates,
-      numericData$imputedCovariates %>%
-        dplyr::filter(is.na(.data$covariateValue)) %>%
-        dplyr::mutate(covariateValue = .data$imputedValue) %>%
-        dplyr::select(-c("imputedValue"))
-    )
   }
   outputData <- recordFeatureEngineeringStep(
     outputData,
@@ -1346,15 +1721,19 @@ sklearnIterativeImpute <- function(trainData, featureEngineeringSettings, done =
     )
 
     missingInfo <- extractMissingInfo(outputData)
-    outputData$covariateData$missingInfo <- missingInfo$missingInfo
-    on.exit(outputData$covariateData$missingInfo <- NULL, add = TRUE)
+    missingInfoValue <- as.data.frame(missingInfo$missingInfo)
     missingThreshold <- featureEngineeringSettings$missingThreshold
 
     removeCovariatesAboveMissingThreshold(
-      outputData$covariateData, missingInfo$missingInfo, missingThreshold
+      outputData$covariateData, missingInfoValue, missingThreshold
     )
 
-    missingIndicatorResults <- addMissingIndicators(outputData, featureEngineeringSettings, done = FALSE)
+    missingIndicatorResults <- addMissingIndicators(
+      outputData,
+      featureEngineeringSettings,
+      done = FALSE,
+      missingInfo = missingInfoValue
+    )
     outputData <- missingIndicatorResults$outputData
     featureEngineeringSettings <- missingIndicatorResults$featureEngineeringSettings
 
@@ -1362,7 +1741,7 @@ sklearnIterativeImpute <- function(trainData, featureEngineeringSettings, done =
       dplyr::pull(.data$covariateId) %>%
       unique() %>%
       sort()
-    targetCovariateIds <- outputData$covariateData$missingInfo %>%
+    targetCovariateIds <- missingInfoValue %>%
       dplyr::filter(.data$missing <= !!missingThreshold) %>%
       dplyr::pull(.data$covariateId) %>%
       unique()
@@ -1422,8 +1801,6 @@ sklearnIterativeImpute <- function(trainData, featureEngineeringSettings, done =
       featureEngineeringSettings$sklearnImputerKey <- NULL
     }
 
-    missingInfoValue <- outputData$covariateData$missingInfo %>%
-      dplyr::collect()
     attr(featureEngineeringSettings, "missingInfo") <- missingInfoValue
     attr(featureEngineeringSettings, "sklearnPredictorCovariateIds") <- predictorCovariateIds
     attr(featureEngineeringSettings, "sklearnTargetCovariateIds") <- targetCovariateIds
@@ -1445,8 +1822,6 @@ sklearnIterativeImpute <- function(trainData, featureEngineeringSettings, done =
     if (is.null(missingInfoValue)) {
       stop("sklearn iterative imputer settings are incomplete; refit model in current session.")
     }
-    outputData$covariateData$missingInfo <- missingInfoValue
-    on.exit(outputData$covariateData$missingInfo <- NULL, add = TRUE)
 
     predictorCovariateIds <- attr(featureEngineeringSettings, "sklearnPredictorCovariateIds")
     if (is.null(predictorCovariateIds)) {
@@ -1640,116 +2015,109 @@ pmmFit <- function(data, k = 5, alpha = 1, seed = NULL) {
   if (!is.numeric(alpha) || length(alpha) != 1 || alpha < 0 || alpha > 1) {
     stop("alpha should be a single numeric value in [0, 1]")
   }
-  data$rowMap <- data$xObs %>%
-    dplyr::group_by(.data$rowId) %>%
-    dplyr::summarise() %>%
-    dplyr::collect() %>%
-    dplyr::arrange(.data$rowId) %>%
-    dplyr::mutate(
-      oldRowId = .data$rowId,
-      newRowId = dplyr::row_number()
-    ) %>%
-    dplyr::select(c("newRowId", "oldRowId"))
-  on.exit(data$rowMap <- NULL, add = TRUE)
-  data$colMap <- data$xObs %>%
-    dplyr::group_by(.data$covariateId) %>%
-    dplyr::summarise() %>%
-    dplyr::collect() %>%
-    dplyr::arrange(.data$covariateId) %>%
-    dplyr::mutate(
-      oldCovariateId = .data$covariateId,
-      newCovariateId = dplyr::row_number()
-    ) %>%
-    dplyr::select(c("newCovariateId", "oldCovariateId"))
-  on.exit(data$colMap <- NULL, add = TRUE)
-
-  # row, column and value in one query, so the three belong together
-  obsEntries <- data$xObs %>%
-    dplyr::left_join(data$rowMap, by = c("rowId" = "oldRowId")) %>%
-    dplyr::left_join(data$colMap, by = c("covariateId" = "oldCovariateId")) %>%
-    dplyr::select("newRowId", "newCovariateId", "covariateValue") %>%
+  xObsDf <- data$xObs %>%
+    dplyr::select("rowId", "covariateId", "covariateValue") %>%
     dplyr::collect()
-  xObs <- Matrix::sparseMatrix(
-    i = obsEntries$newRowId,
-    j = obsEntries$newCovariateId,
-    x = obsEntries$covariateValue,
-    dims = c(
-      data$rowMap %>% dplyr::pull(.data$newRowId) %>% max(),
-      data$colMap %>% dplyr::pull(.data$newCovariateId) %>% max()
-    )
-  )
-
-  # Align y to xObs row index (newRowId) explicitly.
-  yObsAligned <- data$rowMap %>%
-    dplyr::left_join(data$yObs, by = c("oldRowId" = "rowId")) %>%
-    dplyr::arrange(.data$newRowId) %>%
-    dplyr::select(c("newRowId", "oldRowId", "y")) %>%
+  yObsDf <- data$yObs %>%
+    dplyr::select("rowId", "y") %>%
     dplyr::collect()
-  if (nrow(yObsAligned) != nrow(xObs)) {
-    stop("xObs/yObs row count mismatch in pmmFit")
+  xMissDf <- data$xMiss %>%
+    dplyr::select("rowId", "covariateId", "covariateValue") %>%
+    dplyr::collect()
+
+  obsRowIds <- if (!is.null(data$obsRowIds)) {
+    sort(unique(data$obsRowIds))
+  } else if (nrow(xObsDf) > 0L) {
+    sort(unique(xObsDf$rowId))
+  } else {
+    sort(unique(yObsDf$rowId))
   }
-  if (any(is.na(yObsAligned$y))) {
+  obsCovIds <- sort(unique(xObsDf$covariateId))
+  nObs <- length(obsRowIds)
+  nCols <- length(obsCovIds)
+
+  # Align y to xObs row index explicitly.
+  yMatch <- matchIds(obsRowIds, yObsDf$rowId)
+  if (anyDuplicated(yObsDf$rowId[yObsDf$rowId %in% obsRowIds]) || any(is.na(yMatch))) {
+    yObsAligned <- dplyr::left_join(
+      data.frame(rowId = obsRowIds),
+      yObsDf,
+      by = "rowId"
+    )
+    if (nrow(yObsAligned) != nObs) {
+      stop("xObs/yObs row count mismatch in pmmFit")
+    }
+    yObsVec <- yObsAligned$y
+  } else {
+    yObsVec <- yObsDf$y[yMatch]
+  }
+  if (any(is.na(yObsVec))) {
     stop("Missing y values after xObs/yObs alignment in pmmFit")
   }
 
-  nCols <- ncol(xObs)
-  shifted <- shiftNearConstantSparseCols(xObs, nfolds = 3L)
-  xObsFit <- shifted$x
-  colShifts <- shifted$shifts
-
-  if (length(xObsFit@x) == 0L) {
-    intercept <- mean(yObsAligned$y)
+  if (nCols == 0L || nrow(xObsDf) == 0L) {
+    intercept <- mean(yObsVec)
     beta <- numeric(nCols)
-    predsObs <- rep(intercept, nrow(xObs))
+    predsObs <- rep(intercept, nObs)
   } else {
-    fit <- withPmmSeed(seed, 0, glmnet::cv.glmnet(
-      xObsFit,
-      yObsAligned$y,
-      alpha = alpha,
-      nfolds = 3
-    ))
-    bestIndex <- which(fit$lambda == fit$lambda.min)[1L]
-    beta <- as.numeric(fit$glmnet.fit$beta[, bestIndex])
-    intercept <- as.numeric(fit$glmnet.fit$a0[bestIndex]) - sum(beta * colShifts)
-    # predict on XObs in the shifted space, equivalent to intercept + xObs %*% beta
-    predsObs <- as.numeric(stats::predict(fit, xObsFit, fit$lambda.min))
+    obsRowIdx <- matchIds(xObsDf$rowId, obsRowIds)
+    obsColIdx <- matchIds(xObsDf$covariateId, obsCovIds)
+    validObs <- !is.na(obsRowIdx) & !is.na(obsColIdx)
+    xObs <- Matrix::sparseMatrix(
+      i = obsRowIdx[validObs],
+      j = obsColIdx[validObs],
+      x = xObsDf$covariateValue[validObs],
+      dims = c(nObs, nCols)
+    )
+    shifted <- shiftNearConstantSparseCols(xObs, nfolds = 3L)
+    xObsFit <- shifted$x
+    colShifts <- shifted$shifts
+
+    if (length(xObsFit@x) == 0L) {
+      intercept <- mean(yObsVec)
+      beta <- numeric(nCols)
+      predsObs <- rep(intercept, nObs)
+    } else {
+      fit <- withPmmSeed(seed, 0, glmnet::cv.glmnet(
+        xObsFit,
+        yObsVec,
+        alpha = alpha,
+        nfolds = 3
+      ))
+      bestIndex <- which(fit$lambda == fit$lambda.min)[1L]
+      beta <- as.numeric(fit$glmnet.fit$beta[, bestIndex])
+      intercept <- as.numeric(fit$glmnet.fit$a0[bestIndex]) - sum(beta * colShifts)
+      # predict on XObs in the shifted space, equivalent to intercept + xObs %*% beta
+      predsObs <- as.numeric(stats::predict(fit, xObsFit, fit$lambda.min))
+    }
   }
-  # Keep xMiss on the same scale representation as xObs.
-  # Applying an xMiss-only scaling step can distort PMM donor matching.
-  rowMapMiss <- data$xMiss %>%
-    dplyr::group_by(.data$rowId) %>%
-    dplyr::summarise() %>%
-    dplyr::collect() %>%
-    dplyr::arrange(.data$rowId) %>%
-    dplyr::mutate(
-      oldRowId = .data$rowId,
-      newRowId = dplyr::row_number()
-    ) %>%
-    dplyr::select(c("newRowId", "oldRowId"))
-  data$rowMapMiss <- rowMapMiss
-  on.exit(data$rowMapMiss <- NULL, add = TRUE)
-  missEntries <- data$xMiss %>%
-    dplyr::left_join(data$rowMapMiss, by = c("rowId" = "oldRowId")) %>%
-    dplyr::left_join(data$colMap, by = c("covariateId" = "oldCovariateId")) %>%
-    dplyr::filter(!is.na(.data$newCovariateId), !is.na(.data$newRowId)) %>%
-    dplyr::select("newRowId", "newCovariateId", "covariateValue") %>%
-    dplyr::collect()
 
   # precompute mapping to use - straight from xId (row index) to
   # covariateValue of donor
-  donorMapping <- yObsAligned$y
+  donorMapping <- yObsVec
   # a row for every patient to impute: one whose predictors were all unseen in
-  # the observed patients has no entries, so a prediction from the intercept,
-  # as in pmmPredict()
-  nMissRows <- nrow(rowMapMiss)
-
-  if (nMissRows == 0) {
-    imputedValues <- numeric(0)
+  # the observed patients (or who has no stored predictors) has no entries, so
+  # a prediction from the intercept, as in pmmPredict()
+  missRowIds <- if (!is.null(data$missRowIds)) {
+    sort(unique(data$missRowIds))
   } else {
+    sort(unique(xMissDf$rowId))
+  }
+  nMissRows <- length(missRowIds)
+
+  if (nMissRows == 0L) {
+    imputedValues <- numeric(0)
+  } else if (nCols == 0L || nrow(xMissDf) == 0L) {
+    predsMiss <- rep(intercept, nMissRows)
+    imputedValues <- withPmmSeed(seed, 1, samplePmmDonors(predsObs, donorMapping, predsMiss, k))
+  } else {
+    missColIdx <- matchIds(xMissDf$covariateId, obsCovIds)
+    missRowIdx <- matchIds(xMissDf$rowId, missRowIds)
+    keep <- !is.na(missColIdx) & !is.na(missRowIdx)
     xMiss <- Matrix::sparseMatrix(
-      i = missEntries$newRowId,
-      j = missEntries$newCovariateId,
-      x = missEntries$covariateValue,
+      i = missRowIdx[keep],
+      j = missColIdx[keep],
+      x = xMissDf$covariateValue[keep],
       dims = c(nMissRows, nCols)
     )
     predsMiss <- as.numeric(intercept + xMiss %*% beta)
@@ -1758,16 +2126,12 @@ pmmFit <- function(data, k = 5, alpha = 1, seed = NULL) {
 
   results <- list()
   results$imputedValues <- data.frame(
-    rowId = data$rowMapMiss %>%
-      dplyr::pull(.data$oldRowId),
+    rowId = missRowIds,
     imputedValue = imputedValues
   )
   nonZero <- which(beta != 0)
-  nonZeroCovariateIds <- data$colMap %>%
-    dplyr::filter(.data$newCovariateId %in% nonZero) %>%
-    dplyr::arrange(.data$newCovariateId) %>%
-    dplyr::pull(.data$oldCovariateId)
-  if (length(nonZero) == 0) {
+  nonZeroCovariateIds <- obsCovIds[nonZero]
+  if (length(nonZero) == 0L) {
     ParallelLogger::logWarn("Imputation model only has intercept. It does not fit the data well")
   }
   results$model <- list(
@@ -1777,9 +2141,9 @@ pmmFit <- function(data, k = 5, alpha = 1, seed = NULL) {
       values = beta[nonZero]
     ),
     predictions = data.frame(
-      rowId = yObsAligned$oldRowId,
+      rowId = obsRowIds,
       prediction = predsObs,
-      observedValue = yObsAligned$y
+      observedValue = yObsVec
     )
   )
   return(results)
@@ -1797,29 +2161,40 @@ pmmPredict <- function(data, k = 5, imputer, seed = NULL) {
       as.data.frame(dplyr::bind_rows(coefficients))
     }
   }
-  data$coefficients <- coefficients
-  predictionMissing <- data$xMiss %>%
-    dplyr::left_join(data$coefficients, by = "covariateId") %>%
-    dplyr::mutate(values = .data$covariateValue * .data$values) %>%
-    dplyr::group_by(.data$rowId) %>%
-    dplyr::summarise(value = sum(.data$values, na.rm = TRUE)) %>%
-    # rowId without any of nonzero coefficient will have NA
-    # and should use only intercept for prediction
-    dplyr::mutate(value = ifelse(is.na(.data$value), 0, .data$value)) %>%
-    dplyr::select("rowId", "value")
-  predictionMissing <- as.data.frame(predictionMissing)
-  if (length(predictionMissing$value) == 0) {
-    # prediction model for imputing only has intercept
-    ParallelLogger::logWarn("Imputation model only has intercept,
-      imputing with intercept. Something went wrong during fitting probably.")
+  xMissDf <- data$xMiss %>%
+    dplyr::select("rowId", "covariateId", "covariateValue") %>%
+    dplyr::collect()
+  missRowIds <- if (!is.null(data$missRowIds)) {
+    sort(unique(data$missRowIds))
+  } else {
+    sort(unique(xMissDf$rowId))
+  }
+  nRows <- length(missRowIds)
+  if (nRows == 0L) {
     predictionMissing <- data.frame(
-      rowId = data$xMiss %>%
-        dplyr::pull(.data$rowId) %>% 
-        unique(),
-      value = imputer$intercept
+      rowId = numeric(0),
+      value = numeric(0)
     )
   } else {
-    predictionMissing$value <- predictionMissing$value + imputer$intercept
+    vals <- numeric(nRows)
+    if (nrow(coefficients) == 0L) {
+      ParallelLogger::logWarn("Imputation model only has intercept,
+      imputing with intercept. Something went wrong during fitting probably.")
+    } else if (nrow(xMissDf) > 0L) {
+      coefIdx <- matchIds(xMissDf$covariateId, coefficients$covariateId)
+      rowIdx <- matchIds(xMissDf$rowId, missRowIds)
+      matched <- !is.na(coefIdx) & !is.na(rowIdx)
+      if (any(matched)) {
+        prodVals <- xMissDf$covariateValue[matched] * coefficients$values[coefIdx[matched]]
+        prodVals[is.na(prodVals)] <- 0
+        sums <- rowsum(prodVals, rowIdx[matched], reorder = FALSE)
+        vals[as.integer(rownames(sums))] <- as.numeric(sums)
+      }
+    }
+    predictionMissing <- data.frame(
+      rowId = missRowIds,
+      value = vals + imputer$intercept
+    )
   }
 
   # precompute mapping to use - straight from xId (row index) to
@@ -1832,11 +2207,8 @@ pmmPredict <- function(data, k = 5, imputer, seed = NULL) {
   }
 
   # for each missing value, find the k closest observed values
-  nRows <- data$xMiss %>%
-    dplyr::pull(.data$rowId) %>%
-    dplyr::n_distinct()
   predsObs <- imputer$predictions$prediction
-  if (nRows == 0) {
+  if (nRows == 0L) {
     imputedValues <- numeric(0)
   } else {
     imputedValues <- withPmmSeed(seed, 1, samplePmmDonors(
@@ -1849,8 +2221,7 @@ pmmPredict <- function(data, k = 5, imputer, seed = NULL) {
 
   results <- list()
   results$imputedValues <- data.frame(
-    rowId = predictionMissing %>%
-      dplyr::pull(.data$rowId),
+    rowId = predictionMissing$rowId,
     imputedValue = imputedValues
   )
   return(results)
@@ -1877,26 +2248,30 @@ removeCovariatesAboveMissingThreshold <- function(covariateData,
   if (length(dropIds) == 0) {
     return(invisible(FALSE))
   }
-  covariateData$tmpMissingDropIds <- data.frame(covariateId = dropIds)
-  on.exit(covariateData$tmpMissingDropIds <- NULL, add = TRUE)
-  present <- covariateData$covariates %>%
-    dplyr::semi_join(covariateData$tmpMissingDropIds, by = "covariateId") %>%
-    utils::head(1) %>%
-    dplyr::collect()
-  if (nrow(present) == 0) {
-    return(invisible(FALSE))
-  }
-  covariateData$covariates <- covariateData$covariates %>%
-    dplyr::anti_join(covariateData$tmpMissingDropIds, by = "covariateId")
-  invisible(TRUE)
+  withTempAndromedaTable(
+    covariateData,
+    "dropcov",
+    data.frame(covariateId = dropIds),
+    function(dropTbl) {
+      present <- covariateData$covariates %>%
+        dplyr::semi_join(dropTbl, by = "covariateId") %>%
+        utils::head(1) %>%
+        dplyr::collect()
+      if (nrow(present) == 0) {
+        return(invisible(FALSE))
+      }
+      covariateData$covariates <- covariateData$covariates %>%
+        dplyr::anti_join(dropTbl, by = "covariateId")
+      invisible(TRUE)
+    }
+  )
 }
 
 extractMissingInfo <- function(trainData) {
   ParallelLogger::logInfo("Calculating missingness in data")
   covariateData <- trainData$covariateData
-  covariateData$tmpMissingInfoRowIds <- data.frame(rowId = unique(trainData$labels$rowId))
-  on.exit(covariateData$tmpMissingInfoRowIds <- NULL, add = TRUE)
-  total <- length(unique(trainData$labels$rowId))
+  uniqueRowIds <- unique(trainData$labels$rowId)
+  total <- length(uniqueRowIds)
   continuousFeatures <- trainData$covariateData$analysisRef %>%
     dplyr::filter(.data$isBinary == "N",
                   .data$missingMeansZero == "N") %>%
@@ -1904,14 +2279,21 @@ extractMissingInfo <- function(trainData) {
     dplyr::inner_join(trainData$covariateData$covariateRef, by = "analysisId") %>%
     dplyr::pull(.data$covariateId)
 
-  missingInfo <- trainData$covariateData$covariates %>%
-    dplyr::filter(.data$covariateId %in% continuousFeatures) %>%
-    dplyr::inner_join(covariateData$tmpMissingInfoRowIds, by = "rowId") %>%
-    dplyr::group_by(.data$covariateId) %>%
-    dplyr::summarise(counts = dplyr::n()) %>%
-    dplyr::collect() %>% # necessary because of integer division in sqlite
-    dplyr::mutate(missing = 1 - .data$counts / total) %>%
-    dplyr::select(c("covariateId", "missing"))
+  missingInfo <- withTempAndromedaTable(
+    covariateData,
+    "missrow",
+    data.frame(rowId = uniqueRowIds),
+    function(rowTbl) {
+      trainData$covariateData$covariates %>%
+        dplyr::filter(.data$covariateId %in% !!continuousFeatures) %>%
+        dplyr::semi_join(rowTbl, by = "rowId") %>%
+        dplyr::group_by(.data$covariateId) %>%
+        dplyr::summarise(counts = dplyr::n()) %>%
+        dplyr::collect() %>% # necessary because of integer division in sqlite
+        dplyr::mutate(missing = 1 - .data$counts / total) %>%
+        dplyr::select(c("covariateId", "missing"))
+    }
+  )
   results <- list(
     "missingInfo" = missingInfo,
     "continuousFeatures" = continuousFeatures
@@ -1924,13 +2306,39 @@ extractMissingInfo <- function(trainData) {
 # The working Andromeda of iterative imputation, which the caller closes: the
 # continuous covariates to impute, and the other covariates, the predictors of
 # every imputation model, copied once.
-separateFeatures <- function(trainData, continuousFeatures) {
+separateFeatures <- function(trainData,
+                             continuousFeatures,
+                             excludeCovariateIds = NULL,
+                             keepBinaryIds = NULL) {
   numericData <- Andromeda::andromeda()
   numericData$covariates <- trainData$covariateData$covariates %>%
-    dplyr::filter(.data$covariateId %in% continuousFeatures)
-  numericData$binaryCovariates <- trainData$covariateData$covariates %>%
-    dplyr::filter(!.data$covariateId %in% !!continuousFeatures) %>%
-    dplyr::select("rowId", "covariateId", "covariateValue")
+    dplyr::filter(.data$covariateId %in% !!continuousFeatures)
+  excludeBinIds <- unique(c(continuousFeatures, excludeCovariateIds))
+  if (!is.null(keepBinaryIds)) {
+    keepIds <- setdiff(keepBinaryIds, excludeBinIds)
+    if (length(keepIds) == 0L) {
+      numericData$binaryCovariates <- data.frame(
+        rowId = numeric(0),
+        covariateId = numeric(0),
+        covariateValue = numeric(0)
+      )
+    } else {
+      withTempAndromedaTable(
+        trainData$covariateData,
+        "keepbin",
+        data.frame(covariateId = keepIds),
+        function(keepTbl) {
+          numericData$binaryCovariates <- trainData$covariateData$covariates %>%
+            dplyr::semi_join(keepTbl, by = "covariateId") %>%
+            dplyr::select("rowId", "covariateId", "covariateValue")
+        }
+      )
+    }
+  } else {
+    numericData$binaryCovariates <- trainData$covariateData$covariates %>%
+      dplyr::filter(!.data$covariateId %in% !!excludeBinIds) %>%
+      dplyr::select("rowId", "covariateId", "covariateValue")
+  }
   return(numericData)
 }
 
@@ -1981,14 +2389,22 @@ iterativeChainedImpute <- function(numericData,
                                    direction = "ascending",
                                    iterations = 5) {
   prevImputations <- list()
-  allRowIds <- numericData$covariates %>%
-    dplyr::pull(.data$rowId) %>%
-    unique() %>%
-    sort()
+  inMemory <- !Andromeda::isAndromeda(numericData)
   maxIter <- iterations # TODO check
-  varsToImpute <- numericData$missingIndex %>%
-    dplyr::pull(.data$covariateId) %>%
-    unique()
+  if (inMemory) {
+    covGrid <- numericData$covGrid
+    missingIndex <- numericData$missingIndex
+    binCovDf <- numericData$binaryCovariates
+    varsToImpute <- unique(missingIndex$covariateId)
+  } else {
+    varsToImpute <- numericData$missingIndex %>%
+      dplyr::pull(.data$covariateId) %>%
+      unique()
+  }
+  covRefDf <- originalData$covariateData$covariateRef %>%
+    dplyr::filter(.data$covariateId %in% !!varsToImpute) %>%
+    dplyr::select("covariateId", "covariateName") %>%
+    dplyr::collect()
   convergenceParameters <- list()
   modelInfo <- list()
   baseSeed <- pmmBaseSeed(featureEngineeringSettings)
@@ -2000,52 +2416,98 @@ iterativeChainedImpute <- function(numericData,
 
     # TODO do in order from least missing to most missing
     for (varId in varsToImpute) {
-      varName <- originalData$covariateData$covariateRef %>%
-        dplyr::filter(.data$covariateId == varId) %>%
-        dplyr::pull(.data$covariateName)
+      varName <- covRefDf$covariateName[covRefDf$covariateId == varId]
       ParallelLogger::logInfo("Imputing variable: ", varName)
-      numericData$y <- numericData$covariates %>%
-        dplyr::filter(.data$covariateId == varId) %>%
-        dplyr::mutate(y = .data$covariateValue) %>%
-        dplyr::select("y", "rowId")
-      on.exit(numericData$y <- NULL, add = TRUE)
-      obsIdx <- which(!is.na(numericData$y %>% dplyr::pull(.data$y)))
-      missIdx <- which(is.na(numericData$y %>% dplyr::pull(.data$y)))
-      numericData$yObs <- numericData$y %>%
-        dplyr::filter(.data$rowId %in% !!allRowIds[obsIdx])
-      on.exit(numericData$yObs <- NULL, add = TRUE)
-
-      predictors <- imputationPredictors(numericData, varId)
-      numericData$xObs <- predictors %>% dplyr::filter(.data$rowId %in% !!allRowIds[obsIdx])
-      on.exit(numericData$xObs <- NULL, add = TRUE)
-      numericData$xMiss <- predictors %>% dplyr::filter(.data$rowId %in% !!allRowIds[missIdx])
-      on.exit(numericData$xMiss <- NULL, add = TRUE)
-
       modelIndex <- modelIndex + 1
-      pmmResults <- pmmFit(
-        numericData,
-        k = featureEngineeringSettings$methodSettings$k,
-        alpha = featureEngineeringSettings$methodSettings$alpha,
-        seed = pmmModelSeed(baseSeed, modelIndex)
-      )
 
-      # update imputations in data
-      numericData$imputedValues <- pmmResults$imputedValues
-      on.exit(numericData$imputedValues <- NULL, add = TRUE)
-      numericData$imputedCovariates <- numericData$imputedCovariates %>%
-        dplyr::left_join(numericData$imputedValues,
-          by = "rowId",
-          suffix = c("", ".new")
-        ) %>%
-        dplyr::mutate(
-          imputedValue =
-            dplyr::if_else(.data$covariateId == varId &&
-              !is.na(.data$imputedValue.new),
-            .data$imputedValue.new,
-            .data$imputedValue
+      if (inMemory) {
+        varRows <- which(covGrid$covariateId == varId)
+        yVals <- covGrid$covariateValue[varRows]
+        yRowIds <- covGrid$rowId[varRows]
+        obsMask <- !is.na(yVals)
+        obsRowIds <- yRowIds[obsMask]
+        missRowIds <- yRowIds[!obsMask]
+        yObsDf <- data.frame(y = yVals[obsMask], rowId = obsRowIds)
+
+        otherCont <- covGrid[covGrid$covariateId != varId, c("rowId", "covariateId", "imputedValue"), drop = FALSE]
+        names(otherCont)[3L] <- "covariateValue"
+        predictors <- rbind(otherCont, binCovDf)
+        xObsDf <- predictors[predictors$rowId %in% obsRowIds, , drop = FALSE]
+        xMissDf <- predictors[predictors$rowId %in% missRowIds, , drop = FALSE]
+
+        pmmResults <- pmmFit(
+          list(
+            xObs = xObsDf,
+            xMiss = xMissDf,
+            yObs = yObsDf,
+            obsRowIds = obsRowIds,
+            missRowIds = missRowIds
+          ),
+          k = featureEngineeringSettings$methodSettings$k,
+          alpha = featureEngineeringSettings$methodSettings$alpha,
+          seed = pmmModelSeed(baseSeed, modelIndex)
+        )
+
+        # update imputations in data
+        impVals <- pmmResults$imputedValues
+        if (nrow(impVals) > 0L) {
+          m <- matchIds(yRowIds, impVals$rowId)
+          upd <- !is.na(m) & !is.na(impVals$imputedValue[m])
+          if (any(upd)) {
+            covGrid$imputedValue[varRows[upd]] <- impVals$imputedValue[m[upd]]
+          }
+        }
+      } else {
+        yAll <- numericData$covariates %>%
+          dplyr::filter(.data$covariateId == !!varId) %>%
+          dplyr::transmute(y = .data$covariateValue, rowId = .data$rowId) %>%
+          dplyr::collect()
+        obsMask <- !is.na(yAll$y)
+        obsRowIds <- yAll$rowId[obsMask]
+        missRowIds <- yAll$rowId[!obsMask]
+        yObsDf <- yAll[obsMask, c("y", "rowId"), drop = FALSE]
+
+        predictors <- imputationPredictors(numericData, varId)
+        pmmInput <- withTempAndromedaTables(
+          numericData,
+          list(
+            obs = data.frame(rowId = obsRowIds),
+            miss = data.frame(rowId = missRowIds)
+          ),
+          function(tbls) {
+            list(
+              xObs = predictors %>% dplyr::semi_join(tbls$obs, by = "rowId") %>% dplyr::collect(),
+              xMiss = predictors %>% dplyr::semi_join(tbls$miss, by = "rowId") %>% dplyr::collect(),
+              yObs = yObsDf,
+              obsRowIds = obsRowIds,
+              missRowIds = missRowIds
             )
-        ) %>%
-        dplyr::select(-"imputedValue.new")
+          }
+        )
+        pmmResults <- pmmFit(
+          pmmInput,
+          k = featureEngineeringSettings$methodSettings$k,
+          alpha = featureEngineeringSettings$methodSettings$alpha,
+          seed = pmmModelSeed(baseSeed, modelIndex)
+        )
+        withTempAndromedaTable(
+          numericData,
+          "pmmimp",
+          pmmResults$imputedValues,
+          function(impTbl) {
+            numericData$imputedCovariates <- numericData$imputedCovariates %>%
+              dplyr::left_join(impTbl, by = "rowId", suffix = c("", ".new")) %>%
+              dplyr::mutate(
+                imputedValue = dplyr::if_else(
+                  .data$covariateId == !!varId & !is.na(.data$imputedValue.new),
+                  .data$imputedValue.new,
+                  .data$imputedValue
+                )
+              ) %>%
+              dplyr::select(-"imputedValue.new")
+          }
+        )
+      }
 
       # store current imputations for convergence check
       currentImputations[[as.character(varId)]] <- pmmResults$imputedValues$imputedValue
@@ -2091,28 +2553,29 @@ iterativeChainedImpute <- function(numericData,
   # and store in featureEngineeringSettings
   kdeEstimates <- list()
   for (varId in varsToImpute) {
-    varName <- originalData$covariateData$covariateRef %>%
-      dplyr::filter(.data$covariateId == varId) %>%
-      dplyr::pull(.data$covariateName)
-    rows <- numericData$missingIndex %>%
-      dplyr::filter(.data$covariateId == varId) %>%
-      dplyr::pull(.data$rowId)
-    imputedValues <- numericData$imputedCovariates %>%
-      dplyr::filter(
-        .data$covariateId == varId,
-        .data$rowId %in% rows
-      ) %>%
-      dplyr::pull(.data$imputedValue)
-    observedValues <- numericData$covariates %>%
-      dplyr::filter(
-        .data$covariateId == varId,
-        !is.na(.data$covariateValue)
-      ) %>%
-      dplyr::pull(.data$covariateValue)
+    if (inMemory) {
+      rows <- missingIndex$rowId[missingIndex$covariateId == varId]
+      varGrid <- covGrid[covGrid$covariateId == varId, , drop = FALSE]
+      imputedValues <- varGrid$imputedValue[varGrid$rowId %in% rows]
+      observedValues <- varGrid$covariateValue[!is.na(varGrid$covariateValue)]
+    } else {
+      rows <- numericData$missingIndex %>%
+        dplyr::filter(.data$covariateId == !!varId) %>%
+        dplyr::pull(.data$rowId)
+      imputedValues <- numericData$imputedCovariates %>%
+        dplyr::filter(.data$covariateId == !!varId, .data$rowId %in% !!rows) %>%
+        dplyr::pull(.data$imputedValue)
+      observedValues <- numericData$covariates %>%
+        dplyr::filter(.data$covariateId == !!varId, !is.na(.data$covariateValue)) %>%
+        dplyr::pull(.data$covariateValue)
+    }
     kdeEstimates[[as.character(varId)]] <- list(
       imputed = stats::density(imputedValues),
       observed = stats::density(observedValues)
     )
+  }
+  if (inMemory) {
+    numericData$covGrid <- covGrid
   }
   results <- list(
     "numericData" = numericData,

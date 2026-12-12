@@ -29,17 +29,19 @@ Evaluates the performance of the patient level prediction model
 The function calculates various metrics to measure the performance of the model
 }
 \examples{
-\donttest{ \dontshow{ # takes too long to run }
-data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1500, seed = 42)
-population <- createStudyPopulation(plpData, outcomeId = 3, 
-                                    populationSettings = createStudyPopulationSettings())
-data <- splitData(plpData, population, splitSettings=createDefaultSplitSetting(splitSeed=42))
-data$Train$covariateData <- preprocessData(data$Train$covariateData, 
-                                           createPreprocessSettings())
-path <- file.path(tempdir(), "plp")
-model <- fitPlp(data$Train, modelSettings=setLassoLogisticRegression(seed=42),
-                analysisId=1, analysisPath = path)
-evaluatePlp(model$prediction) # Train and CV metrics
+\donttest{
+set.seed(42)
+n <- 200
+value <- stats::runif(n)
+prediction <- data.frame(
+  rowId = seq_len(n),
+  value = value,
+  outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+  ageYear = sample(25:75, n, replace = TRUE),
+  gender = sample(c(8507, 8532), n, replace = TRUE),
+  evaluationType = "Test"
+)
+attr(prediction, "metaData") <- list(modelType = "binary")
+evaluatePlp(prediction)
 }
 }

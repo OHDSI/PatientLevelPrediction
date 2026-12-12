@@ -22,9 +22,21 @@ Loads the evaluation
 \examples{
 \donttest{ \dontshow{ # takes too long }
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 saveLoc <- file.path(tempdir(), "loadPlpResult")
-results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+results <- runPlp(
+  plpData,
+  outcomeId = 3,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  executeSettings = createExecuteSettings(
+    runSplitData = TRUE,
+    runPreprocessData = FALSE,
+    runModelDevelopment = TRUE,
+    runCovariateSummary = FALSE
+  ),
+  saveDirectory = saveLoc
+)
 savePlpResult(results, saveLoc)
 loadedResults <- loadPlpResult(saveLoc)
 # clean up

@@ -84,24 +84,15 @@ covariateSummary <- function(
     on.exit(closeAndromedas(list(covariateData)), add = TRUE)
   }
 
-  # make this run in parallel for big speed improvements..
-  covariateSummariesPerStrata <- lapply(
-    subsetList,
-    function(x) {
-      do.call(
-        covariateSummarySubset,
-        list(
-          covariateData = covariateData,
-          subset = x$subset$rowId,
-          subsetName = x$subsetName
-        )
-      )
-    }
+  # Summarize all subgroups in a single pass over covariateData$covariates
+  covariateSummaries <- summarizeCovariateSubsets(
+    covariateData = covariateData,
+    subsetList = subsetList
   )
 
   covariateSummary <- aggregateCovariateSummaries(
     covariateSummariesPerStrata = completeCovariateSummaries(
-      covariateSummaries = do.call(rbind, covariateSummariesPerStrata),
+      covariateSummaries = covariateSummaries,
       subsetList = subsetList
     ),
     labels = labels,
@@ -361,6 +352,71 @@ createCovariateSubsets <- function(
 
 
 
+summarizeCovariateSubsets <- function(covariateData, subsetList) {
+  if (length(subsetList) == 0L) {
+    return(data.frame(
+      covariateId = numeric(0),
+      CovariateCount = integer(0),
+      sumVal = numeric(0),
+      sumSquares = numeric(0),
+      CovariateMean = numeric(0),
+      CovariateStDev = numeric(0),
+      N = integer(0),
+      group = character(0),
+      stringsAsFactors = FALSE
+    ))
+  }
+  subsetMap <- dplyr::bind_rows(lapply(subsetList, function(x) {
+    data.frame(
+      rowId = x$subset$rowId,
+      group = rep(as.character(x$subsetName), nrow(x$subset)),
+      stringsAsFactors = FALSE
+    )
+  }))
+  subsetSizes <- stats::setNames(
+    vapply(subsetList, function(x) nrow(x$subset), integer(1)),
+    vapply(subsetList, function(x) as.character(x$subsetName), character(1))
+  )
+
+  result <- withTempAndromedaTable(
+    covariateData,
+    "submap",
+    subsetMap,
+    function(subMapTbl) {
+      subsetCovariates <- covariateData$covariates %>%
+        dplyr::inner_join(subMapTbl, by = "rowId")
+      if ("timeId" %in% colnames(subsetCovariates)) {
+        covData <- subsetCovariates %>%
+          dplyr::group_by(.data$group, .data$rowId, .data$covariateId) %>%
+          dplyr::summarise(
+            covariateValue = mean(.data$covariateValue, na.rm = TRUE),
+            .groups = "drop"
+          )
+      } else {
+        covData <- subsetCovariates
+      }
+      covData %>%
+        dplyr::group_by(.data$group, .data$covariateId) %>%
+        dplyr::summarise(
+          CovariateCount = dplyr::n(),
+          sumVal = sum(.data$covariateValue, na.rm = TRUE),
+          sumSquares = sum(.data$covariateValue^2, na.rm = TRUE),
+          .groups = "drop"
+        ) %>%
+        dplyr::collect()
+    }
+  )
+
+  nVec <- unname(subsetSizes[match(result$group, names(subsetSizes))])
+  result$CovariateMean <- 1.0 * result$sumVal / nVec
+  result$CovariateStDev <- sqrt(result$sumSquares / nVec - (result$sumVal / nVec)^2)
+  result$N <- nVec
+  result[, c(
+    "covariateId", "CovariateCount", "sumVal", "sumSquares",
+    "CovariateMean", "CovariateStDev", "N", "group"
+  ), drop = FALSE]
+}
+
 covariateSummarySubset <- function(
     covariateData,
     subset,
@@ -369,41 +425,44 @@ covariateSummarySubset <- function(
 
   ParallelLogger::logInfo("Restricting to subgroup")
   # aggregated where the covariates are, without copying them
-  covariateData$restrictIds <- data.frame(rowId = subset)
-  on.exit(covariateData$restrictIds <- NULL, add = TRUE)
-  subsetCovariates <- covariateData$covariates %>%
-    dplyr::inner_join(covariateData$restrictIds, by = "rowId")
+  withTempAndromedaTable(
+    covariateData,
+    "restrict",
+    data.frame(rowId = subset),
+    function(restrictTbl) {
+      subsetCovariates <- covariateData$covariates %>%
+        dplyr::inner_join(restrictTbl, by = "rowId")
 
-  if ("timeId" %in% colnames(subsetCovariates)) {
-    # For temporal data, aggregate so that each (rowId, covariateId) appears once.
-    covData <- subsetCovariates %>%
-      dplyr::group_by(.data$rowId, .data$covariateId) %>%
-      dplyr::summarise(
-        covariateValue = mean(.data$covariateValue, na.rm = TRUE), # or another summary like mean
-        .groups = "drop" # ungroup after summarising
-      )
-  } else {
-    # For non-temporal data, use the data as is.
-    covData <- subsetCovariates
-  }
+      if ("timeId" %in% colnames(subsetCovariates)) {
+        # For temporal data, aggregate so that each (rowId, covariateId) appears once.
+        covData <- subsetCovariates %>%
+          dplyr::group_by(.data$rowId, .data$covariateId) %>%
+          dplyr::summarise(
+            covariateValue = mean(.data$covariateValue, na.rm = TRUE), # or another summary like mean
+            .groups = "drop" # ungroup after summarising
+          )
+      } else {
+        # For non-temporal data, use the data as is.
+        covData <- subsetCovariates
+      }
 
-  ParallelLogger::logInfo(paste0("Calculating summary for subgroup ", subsetName))
+      ParallelLogger::logInfo(paste0("Calculating summary for subgroup ", subsetName))
 
-  result <- covData %>%
-    dplyr::group_by(.data$covariateId) %>%
-    dplyr::summarise(
-      CovariateCount = dplyr::n(),
-      sumVal = sum(.data$covariateValue, na.rm = TRUE),
-      sumSquares = sum(.data$covariateValue^2, na.rm = TRUE)
-    ) %>%
-    dplyr::mutate(
-      CovariateMean = 1.0 * .data$sumVal / N,
-      CovariateStDev = sqrt(.data$sumSquares / N - (.data$sumVal / N)^2),
-      N = N,
-      group = subsetName
-    ) %>%
-    dplyr::collect()
-
-  return(result)
+      covData %>%
+        dplyr::group_by(.data$covariateId) %>%
+        dplyr::summarise(
+          CovariateCount = dplyr::n(),
+          sumVal = sum(.data$covariateValue, na.rm = TRUE),
+          sumSquares = sum(.data$covariateValue^2, na.rm = TRUE)
+        ) %>%
+        dplyr::mutate(
+          CovariateMean = 1.0 * .data$sumVal / N,
+          CovariateStDev = sqrt(.data$sumSquares / N - (.data$sumVal / N)^2),
+          N = N,
+          group = subsetName
+        ) %>%
+        dplyr::collect()
+    }
+  )
 }
 

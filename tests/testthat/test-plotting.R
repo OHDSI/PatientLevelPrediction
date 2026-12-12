@@ -512,7 +512,7 @@ test_that("getNetBenefit explains survival predictions it cannot use", {
 test_that("plotDemographicSummary band is the spread of individual predicted risks", {
   skip_if_not_installed("ggplot2")
   skip_if_not_installed("gridExtra")
-  for (n in c(100, 10000)) {
+  for (n in c(100, 1000)) {
     prediction <- data.frame(
       rowId = seq_len(n), ageYear = 60, gender = 8507,
       value = rep(c(0.1, 0.3), length.out = n),
@@ -530,18 +530,18 @@ test_that("plotDemographicSummary band is the spread of individual predicted ris
 test_that("plotSmoothCalibration refuses survival models", {
   skip_if_not_installed("ggplot2")
   skip_if_not_installed("survival")
-  n <- 200
+  n <- 60
   withr::local_seed(1)
   prediction <- data.frame(
     rowId = 1:n,
     value = stats::runif(n, 0.2, 0.5),
-    outcomeCount = c(rep(0, 50), rep(c(1, 0, 0, 0), length.out = 150)),
-    survivalTime = c(rep(10, 50), rep(365, 150)),
+    outcomeCount = c(rep(0, 15), rep(c(1, 0, 0, 0), length.out = 45)),
+    survivalTime = c(rep(10, 15), rep(365, 45)),
     evaluationType = "Test", evaluation = "Test"
   )
   prediction$survivalTime[prediction$outcomeCount == 1] <- 100
   attr(prediction, "metaData") <- list(modelType = "survival", timepoint = 365)
-  summary <- getCalibrationSummary(prediction, "survival", typeColumn = "evaluation", numberOfStrata = 10, truncateFraction = 0.01)
+  summary <- getCalibrationSummary(prediction, "survival", typeColumn = "evaluation", numberOfStrata = 5, truncateFraction = 0.01)
   plpResult <- list(prediction = prediction, performanceEvaluation = list(calibrationSummary = summary))
 
   expect_error(

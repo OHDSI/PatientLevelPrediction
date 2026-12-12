@@ -45,18 +45,15 @@ calculates the mean AUC change caused by the permutation.
 }
 \examples{
 \donttest{ \dontshow{ # takes too long }
-library(dplyr)
-# simulate some data
 data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-# now fit a model
-saveLoc <- file.path(tempdir(), "pfi")
-plpResult <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+plpData <- simulatePlpData(simulationProfile, n = 100, seed = 42)
 population <- createStudyPopulation(plpData, outcomeId = 3)
-pfi(plpResult, population, plpData, repeats = 1, cores = 1)
-# compare to model coefficients
-plpResult$model$covariateImportance \%>\% dplyr::filter(.data$covariateValue != 0)
-# clean up
-unlink(saveLoc, recursive = TRUE)
+plpModel <- createGlmModel(
+  coefficients = data.frame(covariateId = c(1002, 8532001), coefficient = c(0.05, 0.3)),
+  intercept = -2
+)
+plpResult <- list(model = plpModel)
+# calculate permutation feature importance for model covariates
+pfi(plpResult, population, plpData, repeats = 1, covariates = c(1002, 8532001), cores = 1)
 }
 }

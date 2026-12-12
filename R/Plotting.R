@@ -33,7 +33,7 @@
 #' A `ggsurvplot` object
 #' @examplesIf rlang::is_installed("survminer")
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 999, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 100, seed = 42)
 #' plotObject <- outcomeSurvivalPlot(plpData, outcomeId = 3)
 #' print(plotObject)
 #' @export
@@ -129,15 +129,35 @@ outcomeSurvivalPlot <- function(
 #' @return
 #' TRUE if it ran, plots are saved in the specified directory
 #'
-#' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotPlp")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotPlp(results)
-#' # clean up
-#' unlink(saveLoc, recursive = TRUE)
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(
+#'   performanceEvaluation = evaluatePlp(prediction),
+#'   prediction = prediction,
+#'   covariateSummary = data.frame(
+#'     covariateId = 1:10,
+#'     WithOutcome_CovariateMean = seq(0.1, 0.9, length.out = 10),
+#'     WithNoOutcome_CovariateMean = seq(0.05, 0.85, length.out = 10),
+#'     TrainWithOutcome_CovariateMean = seq(0.1, 0.9, length.out = 10),
+#'     TestWithOutcome_CovariateMean = seq(0.12, 0.88, length.out = 10),
+#'     TrainWithNoOutcome_CovariateMean = seq(0.05, 0.85, length.out = 10),
+#'     TestWithNoOutcome_CovariateMean = seq(0.06, 0.84, length.out = 10),
+#'     covariateValue = c(0.5, -0.3, rep(0, 8))
+#'   )
+#' )
+#' plotPlp(plpResult)
 #' }
 #' @export
 plotPlp <- function(
@@ -346,15 +366,22 @@ plotPlp <- function(
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
-#' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotSparseRoc")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotSparseRoc(results)
-#' # clean up
-#' unlink(saveLoc, recursive = TRUE)
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
+#' plotSparseRoc(plpResult)
 #' }
 #' @export
 plotSparseRoc <- function(
@@ -423,15 +450,22 @@ plotSparseRoc <- function(
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
-#' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotPredictedPDF")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotPredictedPDF(results)
-#' # clean up
-#' unlink(saveLoc, recursive = TRUE)
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
+#' plotPredictedPDF(plpResult)
 #' }
 #' @export
 plotPredictedPDF <- function(
@@ -535,15 +569,22 @@ plotPredictedPDF <- function(
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
-#' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotPreferencePDF")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotPreferencePDF(results)
-#' # clean up
-#' unlink(saveLoc, recursive = TRUE)
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
+#' plotPreferencePDF(plpResult)
 #' }
 #' @export
 plotPreferencePDF <- function(
@@ -647,15 +688,22 @@ plotPreferencePDF <- function(
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
-#' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotPrecisionRecall")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotPrecisionRecall(results)
-#' # clean up
-#' unlink(saveLoc, recursive = TRUE)
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
+#' plotPrecisionRecall(plpResult)
 #' }
 #' @export
 plotPrecisionRecall <- function(
@@ -727,15 +775,22 @@ plotPrecisionRecall <- function(
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
-#' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotF1Measure")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotF1Measure(results)
-#' # clean up
-#' unlink(saveLoc, recursive = TRUE)
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
+#' plotF1Measure(plpResult)
 #' }
 #' @export
 plotF1Measure <- function(
@@ -801,15 +856,22 @@ plotF1Measure <- function(
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
-#' @examplesIf rlang::is_installed("ggplot2")
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
 #' \donttest{
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotDemographicSummary")
-#' plpResult <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
 #' plotDemographicSummary(plpResult)
-#' # clean up 
-#' unlink(saveLoc, recursive = TRUE)
 #' }
 #' @export
 plotDemographicSummary <- function(
@@ -947,15 +1009,22 @@ plotDemographicSummary <- function(
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
-#' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotSparseCalibration")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotSparseCalibration(results)
-#' # clean up 
-#' unlink(saveLoc, recursive = TRUE)
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
+#' plotSparseCalibration(plpResult)
 #' }
 #' @export
 plotSparseCalibration <- function(
@@ -1047,15 +1116,22 @@ plotSparseCalibration <- function(
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
-#' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotSparseCalibration2")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotSparseCalibration2(results)
-#' # clean up
-#' unlink(saveLoc, recursive = TRUE)
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
+#' plotSparseCalibration2(plpResult)
 #' }
 #' @export
 plotSparseCalibration2 <- function(
@@ -1458,14 +1534,25 @@ plotSmoothCalibration <- function(plpResult,
 #' @param xlim The x limits for the plot, if NULL the limits are calculated from the data
 #' @return A list of ggplot objects or a single ggplot object if only one evaluation type is plotted
 #' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotNetBenefit")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotNetBenefit(results)
-#' # clean up
-#' unlink(saveLoc, recursive = TRUE)
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(
+#'   performanceEvaluation = evaluatePlp(prediction),
+#'   prediction = prediction
+#' )
+#' class(plpResult) <- "runPlp"
+#' plotNetBenefit(plpResult)
 #' }
 #' @export
 plotNetBenefit <- function(plpResults,
@@ -1932,15 +2019,22 @@ plotSmoothCalibrationRcs <- function(data, numberOfKnots) {
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
-#' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotPredictionDistribution")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotPredictionDistribution(results)
-#' # clean up
-#' unlink(saveLoc, recursive = TRUE)
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' attr(prediction, "metaData") <- list(modelType = "binary")
+#' plpResult <- list(performanceEvaluation = evaluatePlp(prediction))
+#' plotPredictionDistribution(plpResult)
 #' }
 #' @export
 plotPredictionDistribution <- function(
@@ -2026,13 +2120,13 @@ plotPredictionDistribution <- function(
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
 #' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' saveLoc <- file.path(tempdir(), "plotVariableScatterplot")
-#' results <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-#' plotVariableScatterplot(results$covariateSummary)
-#' # clean up
+#' \donttest{
+#' covariateSummary <- data.frame(
+#'   WithOutcome_CovariateMean = seq(0.1, 0.9, length.out = 10),
+#'   WithNoOutcome_CovariateMean = seq(0.05, 0.85, length.out = 10),
+#'   covariateValue = c(0.5, -0.3, rep(0, 8))
+#' )
+#' plotVariableScatterplot(covariateSummary)
 #' }
 #' @export
 plotVariableScatterplot <- function(
@@ -2080,19 +2174,14 @@ plotVariableScatterplot <- function(
 #' @return
 #' A ggplot object. Use the \code{\link[ggplot2]{ggsave}} function to save to file in a different
 #' format.
-#' @examplesIf rlang::is_installed("ggplot2")
-#' \donttest{ \dontshow{ # takes too long }
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' population <- createStudyPopulation(plpData, outcomeId = 3)
-#' data <- splitData(plpData, population = population)
-#' strata <- data.frame(
-#'  rowId = c(data$Train$labels$rowId, data$Test$labels$rowId),
-#'  strataName = c(rep("Train", nrow(data$Train$labels)),
-#'                 rep("Test", nrow(data$Test$labels))))
-#' covariateSummary <- covariateSummary(plpData$covariateData, 
-#'                                      cohort = dplyr::select(population, "rowId"),
-#'  strata = strata, labels = population)
+#' @examplesIf rlang::is_installed("ggplot2") && rlang::is_installed("gridExtra")
+#' \donttest{
+#' covariateSummary <- data.frame(
+#'   TrainWithOutcome_CovariateMean = seq(0.1, 0.9, length.out = 10),
+#'   TestWithOutcome_CovariateMean = seq(0.12, 0.88, length.out = 10),
+#'   TrainWithNoOutcome_CovariateMean = seq(0.05, 0.85, length.out = 10),
+#'   TestWithNoOutcome_CovariateMean = seq(0.06, 0.84, length.out = 10)
+#' )
 #' plotGeneralizability(covariateSummary)
 #' }
 #' @export

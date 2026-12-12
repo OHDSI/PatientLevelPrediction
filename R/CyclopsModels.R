@@ -55,12 +55,13 @@ fitCyclopsModel <- function(
     stop('penalty = "auto" requires at least two training folds')
   }
 
-  trainData$covariateData$labels <- trainData$labels %>%
+  labelsFull <- dplyr::collect(trainData$labels) %>%
     dplyr::mutate(
-      y = sapply(.data$outcomeCount, function(x) min(1, x)),
+      y = pmin(1, .data$outcomeCount),
       time = .data$survivalTime
-    )
-  on.exit(trainData$covariateData$labels <- NULL, add = TRUE)
+    ) %>%
+    as.data.frame()
+  labelsDf <- labelsFull[, c("rowId", "y", "time"), drop = FALSE]
 
   covariates <- filterCovariateIds(param, trainData$covariateData)
 
@@ -68,17 +69,9 @@ fitCyclopsModel <- function(
   # each patient's source linear predictor, so the fitted coefficients are the
   # target's changes to the source and only those are penalized.
   transferMap <- NULL
+  transferBetasDf <- NULL
   transferOffset <- FALSE
   if (!is.null(param$priorCoefs)) {
-    # Andromeda tables share storage; add the offset to a separate table. The
-    # values are stored as doubles, as covariate values can be integers and the
-    # offset rows are appended to the same column.
-    fitData <- Andromeda::andromeda(
-      covariates = covariates %>%
-        dplyr::mutate(covariateValue = as.numeric(.data$covariateValue))
-    )
-    on.exit(Andromeda::close(fitData), add = TRUE)
-    covariates <- fitData$covariates
     covariateIds <- covariates %>%
       dplyr::distinct(.data$covariateId) %>%
       dplyr::pull()
@@ -89,21 +82,45 @@ fitCyclopsModel <- function(
       excludeCovariateIds = param$excludeCovariateIds
     )
     if (nrow(transferMap) > 0) {
-      addTransferOffset(fitData, transferMap, covariateIds)
-      transferOffset <- TRUE
+      matched <- match(normalizeTransferCovariateIds(covariateIds), transferMap$covariateIds)
+      present <- !is.na(matched)
+      if (any(present)) {
+        transferBetasDf <- data.frame(
+          covariateId = covariateIds[present],
+          beta = transferMap$betas[matched[present]]
+        )
+        transferOffset <- TRUE
+      }
     }
   }
 
   start <- Sys.time()
 
-  cyclopsData <- Cyclops::convertToCyclopsData(
-    outcomes = trainData$covariateData$labels,
-    covariates = covariates,
-    addIntercept = settings$addIntercept,
-    modelType = modelTypeToCyclopsModelType(settings$cyclopsModelType),
-    checkRowIds = FALSE,
-    normalize = NULL,
-    quiet = TRUE
+  cyclopsData <- withTempAndromedaTables(
+    trainData$covariateData,
+    list(labels = labelsDf, betas = transferBetasDf),
+    function(tbls) {
+      fitCovariates <- covariates
+      if (transferOffset) {
+        offsetLazy <- computeTransferOffsetQuery(
+          covariates = covariates,
+          betasTbl = tbls$betas
+        )
+        fitCovariates <- dplyr::union_all(
+          covariates %>% dplyr::select("rowId", "covariateId", "covariateValue"),
+          offsetLazy
+        )
+      }
+      Cyclops::convertToCyclopsData(
+        outcomes = tbls$labels,
+        covariates = fitCovariates,
+        addIntercept = settings$addIntercept,
+        modelType = modelTypeToCyclopsModelType(settings$cyclopsModelType),
+        checkRowIds = FALSE,
+        normalize = NULL,
+        quiet = TRUE
+      )
+    }
   )
 
   if (transferOffset) {
@@ -200,7 +217,7 @@ fitCyclopsModel <- function(
     fit = fit,
     modelType = settings$cyclopsModelType,
     cyclopsData = cyclopsData,
-    labels = trainData$covariateData$labels,
+    labels = labelsFull,
     transferMap = transferMap
   )
 
@@ -342,11 +359,15 @@ fitCyclopsModel <- function(
 #' @examples
 #' \donttest{ \dontshow{ # takes too long }
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
 #' population <- createStudyPopulation(plpData, outcomeId = 3)
-#' data <- splitData(plpData, population)
-#' plpModel <- fitPlp(data$Train, modelSettings = setLassoLogisticRegression(seed = 42),
-#'                    analysisId = "test", analysisPath = NULL)
+#' data <- splitData(plpData, population, createDefaultSplitSetting(nfold = 2, splitSeed = 42))
+#' plpModel <- fitPlp(
+#'   data$Train,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   analysisId = "test",
+#'   analysisPath = NULL
+#' )
 #' prediction <- predictCyclops(plpModel, data$Test, data$Test$labels)
 #' # view prediction dataframe
 #' head(prediction)
@@ -411,17 +432,20 @@ predictCyclopsType <- function(coefficients, population, covariateData, modelTyp
   )
   coefficients <- coefficients[coefficients$beta != 0, ]
   if (sum(coefficients$beta != 0) > 0) {
-    covariateData$coefficients <- coefficients
-    on.exit(covariateData$coefficients <- NULL, add = TRUE)
-
-    prediction <- covariateData$covariates %>%
-      dplyr::inner_join(covariateData$coefficients, by = "covariateId") %>%
-      dplyr::mutate(values = .data$covariateValue * .data$beta) %>%
-      dplyr::group_by(.data$rowId) %>%
-      dplyr::summarise(value = sum(.data$values, na.rm = TRUE)) %>%
-      dplyr::select("rowId", "value")
-
-    prediction <- as.data.frame(prediction)
+    prediction <- withTempAndromedaTable(
+      covariateData,
+      "coef",
+      coefficients,
+      function(coefTbl) {
+        covariateData$covariates %>%
+          dplyr::inner_join(coefTbl, by = "covariateId") %>%
+          dplyr::mutate(values = .data$covariateValue * .data$beta) %>%
+          dplyr::group_by(.data$rowId) %>%
+          dplyr::summarise(value = sum(.data$values, na.rm = TRUE)) %>%
+          dplyr::select("rowId", "value") %>%
+          as.data.frame()
+      }
+    )
     prediction <- merge(population, prediction, by = "rowId", all.x = TRUE, fill = 0)
     prediction$value[is.na(prediction$value)] <- 0
     prediction$rawValue <- prediction$value + intercept
@@ -610,7 +634,11 @@ doCyclopsCvPenalty <- function(
   control <- createCyclopsRefitControl(modelSettings)
 
   ParallelLogger::logInfo("Performing hyperparameter tuning to determine best BAR penalty")
-  labels <- merge(trainData$covariateData$labels, trainData$folds, by = "rowId")
+  barLabels <- as.data.frame(dplyr::collect(trainData$labels))
+  if (!("y" %in% colnames(barLabels))) {
+    barLabels$y <- pmin(1, barLabels$outcomeCount)
+  }
+  labels <- merge(barLabels, trainData$folds, by = "rowId")
   cvByFold <- lapply(seq_len(max(labels$index)), function(i) {
     holdOut <- labels$index == i
     weights <- rep(1.0, Cyclops::getNumberOfRows(cyclopsData))
@@ -930,34 +958,23 @@ createTransferMap <- function(priorCoefs, covariateIds,
 # (createTransferMap()), so no real covariate has it; Cyclops reserves -1.
 transferOffsetCovariateId <- -1e9
 
-# Adds each patient's source linear predictor, sum(covariateValue * beta) over
-# the source covariates in transferMap, to fitData$covariates as the
-# transferOffsetCovariateId covariate. Patients without source covariates get no
-# entry, which Cyclops reads as an offset of 0.
-addTransferOffset <- function(fitData, transferMap, covariateIds) {
-  matched <- match(normalizeTransferCovariateIds(covariateIds), transferMap$covariateIds)
-  present <- !is.na(matched)
-  fitData$transferBetas <- data.frame(
-    covariateId = covariateIds[present],
-    beta = transferMap$betas[matched[present]]
-  )
-  on.exit(fitData$transferBetas <- NULL, add = TRUE)
-  # Rename rowId before joining: DuckDB also has an implicit rowid column.
-  fitData$transferCovariates <- fitData$covariates %>%
-    dplyr::semi_join(fitData$transferBetas, by = "covariateId") %>%
-    dplyr::rename(patientRowId = "rowId")
-  on.exit(fitData$transferCovariates <- NULL, add = TRUE)
-  offset <- fitData$transferCovariates %>%
-    dplyr::inner_join(fitData$transferBetas, by = "covariateId") %>%
-    dplyr::group_by(.data$patientRowId) %>%
-    dplyr::summarise(covariateValue = sum(.data$covariateValue * .data$beta, na.rm = TRUE)) %>%
+# Builds a lazy query computing each patient's source linear predictor,
+# sum(covariateValue * beta) over the source covariates in betasTbl, with
+# covariateId = as.integer(transferOffsetCovariateId) so DuckDB preserves
+# exact BIGINT/DOUBLE covariateId precision in dplyr::union_all().
+# Patients without source covariates get no entry, which Cyclops reads as 0.
+computeTransferOffsetQuery <- function(covariates, betasTbl) {
+  offsetId <- as.integer(transferOffsetCovariateId)
+  covariates %>%
+    dplyr::inner_join(betasTbl, by = "covariateId") %>%
+    dplyr::mutate(offsetValue = .data$covariateValue * .data$beta) %>%
+    dplyr::group_by(.data$rowId) %>%
+    dplyr::summarise(covariateValue = sum(.data$offsetValue, na.rm = TRUE)) %>%
     dplyr::transmute(
-      rowId = .data$patientRowId,
-      covariateId = transferOffsetCovariateId,
-      covariateValue = .data$covariateValue
+      rowId = .data$rowId,
+      covariateId = !!offsetId,
+      covariateValue = as.numeric(.data$covariateValue)
     )
-  Andromeda::appendToTable(tbl = fitData$covariates, data = offset)
-  invisible(NULL)
 }
 
 # Makes the transfer offset covariate Cyclops's offset, on the linear predictor

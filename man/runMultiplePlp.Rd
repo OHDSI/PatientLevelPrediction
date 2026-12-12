@@ -51,49 +51,60 @@ This function will run all specified predictions as defined using .
 \dontshow{if (rlang::is_installed("Eunomia") && rlang::is_installed("curl") && curl::has_internet()) withAutoprint(\{ # examplesIf}
 \donttest{ \dontshow{ # takes too long }
 connectionDetails <- Eunomia::getEunomiaConnectionDetails()
-databaseDetails <- createDatabaseDetails(connectionDetails = connectionDetails,
-                                         cdmDatabaseSchema = "main",
-                                         cohortDatabaseSchema = "main",
-                                         cohortTable = "cohort",
-                                         outcomeDatabaseSchema = "main",
-                                         outcomeTable = "cohort",
-                                         targetId = 1,
-                                         outcomeIds = 2)
+databaseDetails <- createDatabaseDetails(
+  connectionDetails = connectionDetails,
+  cdmDatabaseSchema = "main",
+  cohortDatabaseSchema = "main",
+  cohortTable = "cohort",
+  outcomeDatabaseSchema = "main",
+  outcomeTable = "cohort",
+  targetId = 1,
+  outcomeIds = 3
+)
 Eunomia::createCohorts(connectionDetails = connectionDetails)
-covariateSettings <- 
- FeatureExtraction::createCovariateSettings(useDemographicsGender = TRUE,
-                                            useDemographicsAge = TRUE,
-                                            useConditionOccurrenceLongTerm = TRUE)
-# GI Bleed in users of celecoxib
-modelDesign <- createModelDesign(targetId = 1, 
-                                 outcomeId = 3, 
-                                 modelSettings = setLassoLogisticRegression(seed = 42),
-                                 populationSettings = createStudyPopulationSettings(),
-                                 restrictPlpDataSettings = createRestrictPlpDataSettings(),
-                                 covariateSettings = covariateSettings,
-                                 splitSettings = createDefaultSplitSetting(splitSeed = 42),
-                                 preprocessSettings = createPreprocessSettings())
-# GI Bleed in users of NSAIDs
-modelDesign2 <- createModelDesign(targetId = 4,
-                                  outcomeId = 3,
-                                  modelSettings = setLassoLogisticRegression(seed = 42),
-                                  populationSettings = createStudyPopulationSettings(),
-                                  restrictPlpDataSettings = createRestrictPlpDataSettings(),
-                                  covariateSettings = covariateSettings,
-                                  splitSettings = createDefaultSplitSetting(splitSeed = 42),
-                                  preprocessSettings = createPreprocessSettings())
+covariateSettings <- FeatureExtraction::createCovariateSettings(
+  useDemographicsGender = TRUE,
+  useDemographicsAge = TRUE
+)
+# GI Bleed in users of celecoxib (365-day risk window)
+modelDesign <- createModelDesign(
+  targetId = 1,
+  outcomeId = 3,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  populationSettings = createStudyPopulationSettings(riskWindowEnd = 365),
+  restrictPlpDataSettings = createRestrictPlpDataSettings(),
+  covariateSettings = covariateSettings,
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  preprocessSettings = NULL,
+  runCovariateSummary = FALSE
+)
+# GI Bleed in users of celecoxib (180-day risk window)
+modelDesign2 <- createModelDesign(
+  targetId = 1,
+  outcomeId = 3,
+  modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+  populationSettings = createStudyPopulationSettings(riskWindowEnd = 180),
+  restrictPlpDataSettings = createRestrictPlpDataSettings(),
+  covariateSettings = covariateSettings,
+  splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+  preprocessSettings = NULL,
+  runCovariateSummary = FALSE
+)
 saveLoc <- file.path(tempdir(), "runMultiplePlp")
-multipleResults <- runMultiplePlp(databaseDetails = databaseDetails,
-                                  modelDesignList = list(modelDesign, modelDesign2),
-                                  saveDirectory = saveLoc)
-# You should see results for two developed models in the ouutput. The output is as well
-# uploaded to a sqlite database in the saveLoc/sqlite folder, 
+multipleResults <- runMultiplePlp(
+  databaseDetails = databaseDetails,
+  modelDesignList = list(modelDesign, modelDesign2),
+  skipDiagnostics = TRUE,
+  saveDirectory = saveLoc
+)
+# You should see results for two developed models in the output. The output is also
+# uploaded to a sqlite database in the saveLoc/sqlite folder.
 dir(saveLoc)
-# The dir output should show two Analysis_ folders with the results, 
-# two targetId_ folders with th extracted data, and a sqlite folder with the database
+# The dir output should show two Analysis_ folders with the results,
+# a targetId_ folder with the extracted data, and a sqlite folder with the database.
 # The results can be explored in the shiny app by calling viewMultiplePlp(saveLoc)
 
-# clean up (viewing the results in the shiny app is won't work after this)
+# clean up (viewing the results in the shiny app won't work after this)
 unlink(saveLoc, recursive = TRUE)
 }
 \dontshow{\}) # examplesIf}

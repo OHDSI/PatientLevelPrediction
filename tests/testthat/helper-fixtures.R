@@ -98,3 +98,35 @@ syntheticTrainMetaData <- function() {
     cdmDatabaseId = "synthetic", cdmDatabaseName = "synthetic"
   )
 }
+
+# Shared empty PLP results SQLite template copied into a fresh per-test file.
+# Callers should disconnect with withr::defer(DatabaseConnector::disconnect(conn))
+# so LIFO teardown disconnects before the copied file is unlinked (required on Windows).
+.plpResultDbTemplateState <- new.env(parent = emptyenv())
+.plpResultDbTemplateState$path <- NULL
+
+newResultDb <- function(env = parent.frame()) {
+  if (is.null(.plpResultDbTemplateState$path) || !file.exists(.plpResultDbTemplateState$path)) {
+    templateFile <- tempfile(fileext = ".sqlite")
+    register_cleanup(function() unlink(templateFile))
+    templateDetails <- DatabaseConnector::createConnectionDetails(
+      dbms = "sqlite",
+      server = templateFile
+    )
+    PatientLevelPrediction::createPlpResultTables(
+      connectionDetails = templateDetails,
+      targetDialect = "sqlite",
+      resultSchema = "main",
+      deleteTables = FALSE,
+      createTables = TRUE,
+      tablePrefix = "",
+      tempEmulationSchema = NULL
+    )
+    .plpResultDbTemplateState$path <- templateFile
+  }
+  sqliteFile <- tempfile(fileext = ".sqlite")
+  copied <- file.copy(.plpResultDbTemplateState$path, sqliteFile, overwrite = TRUE)
+  stopifnot(isTRUE(copied))
+  withr::defer(unlink(sqliteFile), envir = env)
+  DatabaseConnector::createConnectionDetails(dbms = "sqlite", server = sqliteFile)
+}

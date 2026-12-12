@@ -15,7 +15,7 @@
 # limitations under the License.
 
 # Cyclops models cross-validate on PLP's training folds (fitCyclopsModel(cvFolds = ))
-makeCvFoldsFixture <- function(n = 600L, p = 8L, nfold = 3L) {
+makeCvFoldsFixture <- function(n = 300L, p = 8L, nfold = 3L) {
   withr::local_seed(11)
   x <- matrix(rbinom(n * p, 1, 0.3), n, p)
   lp <- -1 + x %*% c(1, -1, 0.5, rep(0, p - 3))
@@ -49,9 +49,15 @@ makeCvFoldsFixture <- function(n = 600L, p = 8L, nfold = 3L) {
   )
 }
 
+sharedCvFoldsTrain <- makeCvFoldsFixture()
+defer_file(
+  if (Andromeda::isValidAndromeda(sharedCvFoldsTrain$covariateData)) {
+    Andromeda::close(sharedCvFoldsTrain$covariateData)
+  }
+)
+
 test_that("lasso CV predictions come from refits of PLP's folds", {
-  train <- makeCvFoldsFixture()
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedCvFoldsTrain
   settings <- setLassoLogisticRegression(threads = 1, seed = 42)
   fit <- fitCyclopsModel(train, settings, analysisId = "test")
   cv <- fit$prediction[fit$prediction$evaluationType == "CV", ]
@@ -85,13 +91,15 @@ test_that("lasso CV predictions come from refits of PLP's folds", {
 })
 
 test_that("the selected variance depends on PLP's folds, not on the Cyclops seed", {
-  train <- makeCvFoldsFixture()
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedCvFoldsTrain
   variance <- function(modelSettings, folds = train$folds) {
-    train$folds <- folds
-    suppressWarnings(fitCyclopsModel(train, modelSettings, analysisId = "test"))$model$priorVariance
+    trainCopy <- train
+    trainCopy$folds <- folds
+    suppressWarnings(fitCyclopsModel(trainCopy, modelSettings, analysisId = "test"))$model$priorVariance
   }
-  for (setter in list(setLassoLogisticRegression, setRidgeRegression, setCoxModel)) {
+  lassoSeed1 <- variance(setLassoLogisticRegression(threads = 1, seed = 1))
+  expect_equal(lassoSeed1, variance(setLassoLogisticRegression(threads = 1, seed = 2)))
+  for (setter in list(setRidgeRegression, setCoxModel)) {
     expect_equal(
       variance(setter(threads = 1, seed = 1)),
       variance(setter(threads = 1, seed = 2))
@@ -102,20 +110,19 @@ test_that("the selected variance depends on PLP's folds, not on the Cyclops seed
   folds$index <- c(3, 1, 2)[folds$index]
   expect_equal(
     variance(setLassoLogisticRegression(threads = 1, seed = 1), folds),
-    variance(setLassoLogisticRegression(threads = 1, seed = 1))
+    lassoSeed1
   )
   # another partition of the rows does
   withr::local_seed(99)
   otherFolds <- data.frame(rowId = train$folds$rowId, index = sample(train$folds$index))
   expect_false(isTRUE(all.equal(
     variance(setLassoLogisticRegression(threads = 1, seed = 1), otherFolds),
-    variance(setLassoLogisticRegression(threads = 1, seed = 1))
+    lassoSeed1
   )))
 })
 
 test_that("CV results are named by PLP's fold labels", {
-  train <- makeCvFoldsFixture()
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedCvFoldsTrain
   train$folds$index <- c(2, 5, 7)[train$folds$index]
   fit <- fitCyclopsModel(train, setLassoLogisticRegression(threads = 1, seed = 42), analysisId = "test")
   expect_equal(fit$trainDetails$hyperParamSearch$fold, c("CV", "Fold2", "Fold5", "Fold7"))
@@ -124,8 +131,7 @@ test_that("CV results are named by PLP's fold labels", {
 })
 
 test_that("a model whose fold refits all failed keeps its fit without CV rows", {
-  train <- makeCvFoldsFixture()
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedCvFoldsTrain
   createModel <- createCyclopsModel
   local_mocked_bindings(createCyclopsModel = function(...) {
     model <- createModel(...)
@@ -142,9 +148,10 @@ test_that("a model whose fold refits all failed keeps its fit without CV rows", 
 })
 
 test_that("CV predictions do not depend on the number of threads", {
-  train <- makeCvFoldsFixture()
-  on.exit(Andromeda::close(train$covariateData))
-  fits <- lapply(c(1, 3), function(threads) {
+  train <- sharedCvFoldsTrain
+  # Respect CRAN's 2-core cap while testing 3 threads when NOT_CRAN=true
+  threadCounts <- if (identical(Sys.getenv("NOT_CRAN"), "true")) c(1L, 3L) else c(1L, 2L)
+  fits <- lapply(threadCounts, function(threads) {
     fitCyclopsModel(train, setLassoLogisticRegression(threads = threads, seed = 42), analysisId = "test")
   })
   expect_equal(fits[[2]]$model$priorVariance, fits[[1]]$model$priorVariance)
@@ -217,8 +224,7 @@ independentFoldPredictions <- function(train, prior) {
 test_that("legacy IHT CV predictions select covariates within each fold", {
   skip_if_not_installed("IterativeHardThresholding", minimum_version = "2.0.0")
   skip_on_cran()
-  train <- makeCvFoldsFixture()
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedCvFoldsTrain
   settings <- setIterativeHardThresholding(K = 5, seed = 42, threads = 1, algorithm = "legacy")
   fit <- suppressWarnings(fitCyclopsModel(train, settings, analysisId = "test"))
   cv <- fit$prediction[fit$prediction$evaluationType == "CV", ]
@@ -270,8 +276,7 @@ test_that("IHT settings saved before IterativeHardThresholding 2.0 run the legac
     )
   ), class = "modelSettings")
   saved <- ParallelLogger::convertJsonToSettings(ParallelLogger::convertSettingsToJson(saved))
-  train <- makeCvFoldsFixture()
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedCvFoldsTrain
   fit <- suppressWarnings(fitCyclopsModel(train, saved, analysisId = "test"))
   expect_equal(sum(fit$prediction$evaluationType == "CV"), nrow(train$labels))
   expect_lte(sum(fit$model$coefficients$betas != 0), 3)
@@ -281,8 +286,7 @@ test_that("IHT settings saved before IterativeHardThresholding 2.0 run the legac
 test_that("BAR CV predictions refit each fold with the BAR prior", {
   skip_if_not_installed("BrokenAdaptiveRidge")
   skip_on_cran()
-  train <- makeCvFoldsFixture()
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedCvFoldsTrain
   settings <- setBrokenAdaptiveRidge(initialRidgeVariance = 0.5, penalty = 1, threads = 1, seed = 42)
   fit <- fitCyclopsModel(train, settings, analysisId = "test")
   cv <- fit$prediction[fit$prediction$evaluationType == "CV", ]

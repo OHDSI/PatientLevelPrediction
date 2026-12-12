@@ -229,16 +229,17 @@ createOutcomeLimitedSplitSettings <- function(maxTrainingOutcomes,
 #'          }
 #' @examples 
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+#' plpData <- simulatePlpData(simulationProfile, n = 100, seed = 42)
 #' population <- createStudyPopulation(plpData)
 #' splitSettings <- createDefaultSplitSetting(testFraction = 0.50, 
-#'                                            trainFraction = 0.50, nfold = 5)
+#'                                            trainFraction = 0.50, nfold = 2,
+#'                                            splitSeed = 42)
 #' data = splitData(plpData, population, splitSettings)
-#' # test data should be ~500 rows (changes because of study population)
+#' # test data should be ~50 rows (changes because of study population)
 #' nrow(data$Test$labels)
-#' # train data should be ~500 rows
+#' # train data should be ~50 rows
 #' nrow(data$Train$labels)
-#' # should be five fold in the train data
+#' # should be two folds in the train data
 #' length(unique(data$Train$folds$index))
 #' @export
 splitData <- function(plpData = plpData,

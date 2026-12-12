@@ -174,15 +174,23 @@ externalValidatePlp <- function(plpModel,
 #' @examplesIf rlang::is_installed("Eunomia") && rlang::is_installed("curl") && curl::has_internet()
 #' \donttest{ \dontshow{ # takes too long }
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' # first fit a model on some data, default is a L1 logistic regression
-#' saveLoc <- file.path(tempdir(), "development")
-#' results <- runPlp(plpData, 
-#'                   outcomeId = 3,
-#'                   saveDirectory = saveLoc,
-#'                   populationSettings = 
-#'                    createStudyPopulationSettings(requireTimeAtRisk=FALSE)
-#'                   )
+#' plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
+#' # first fit a model on simulated data
+#' saveLoc <- file.path(tempdir(), "externalValidateDbPlp_dev")
+#' results <- runPlp(
+#'   plpData,
+#'   outcomeId = 3,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   populationSettings = createStudyPopulationSettings(requireTimeAtRisk = FALSE),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = FALSE
+#'   ),
+#'   saveDirectory = saveLoc
+#' )
 #' connectionDetails <- Eunomia::getEunomiaConnectionDetails()
 #' Eunomia::createCohorts(connectionDetails)
 #' # now validate the model on Eunomia
@@ -196,9 +204,18 @@ externalValidatePlp <- function(plpModel,
 #'   outcomeTable = "cohort",
 #'   targetId = 1, # users of celecoxib
 #'   outcomeIds = 3, # GIbleed
-#'   cdmVersion = 5)
-#' path <- file.path(tempdir(), "validation")
-#' externalValidateDbPlp(results$model, validationDatabaseDetails, outputFolder = path)
+#'   cdmVersion = 5
+#' )
+#' path <- file.path(tempdir(), "externalValidateDbPlp_val")
+#' externalValidateDbPlp(
+#'   results$model,
+#'   validationDatabaseDetails,
+#'   settings = createValidationSettings(
+#'     recalibrate = "weakRecalibration",
+#'     runCovariateSummary = FALSE
+#'   ),
+#'   outputFolder = path
+#' )
 #' # clean up
 #' unlink(saveLoc, recursive = TRUE)
 #' unlink(path, recursive = TRUE)
@@ -524,19 +541,41 @@ createValidationDesign <-
 #' @examplesIf rlang::is_installed("Eunomia") && rlang::is_installed("curl") && curl::has_internet()
 #' \donttest{ \dontshow{ # takes too long }
 #' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
-#' # first fit a model on some data, default is a L1 logistic regression
-#' saveLoc <- file.path(tempdir(), "development")
-#' results <- runPlp(plpData, saveDirectory = saveLoc)
-#' # then create my validation design
-#' validationDesign <- createValidationDesign(1, 3, plpModelList = list(results$model))
-#' # I will validate on Eunomia example database
+#' plpData <- simulatePlpData(simulationProfile, n = 200, seed = 42)
+#' # first fit a model on simulated data
+#' saveLoc <- file.path(tempdir(), "validateExternal_dev")
+#' results <- runPlp(
+#'   plpData,
+#'   outcomeId = 3,
+#'   modelSettings = setLassoLogisticRegression(seed = 42, noShrinkage = c(0, 1002)),
+#'   splitSettings = createDefaultSplitSetting(nfold = 2, splitSeed = 42),
+#'   executeSettings = createExecuteSettings(
+#'     runSplitData = TRUE,
+#'     runPreprocessData = FALSE,
+#'     runModelDevelopment = TRUE,
+#'     runCovariateSummary = FALSE
+#'   ),
+#'   saveDirectory = saveLoc
+#' )
+#' # then create a validation design
+#' validationDesign <- createValidationDesign(
+#'   1,
+#'   3,
+#'   plpModelList = list(results$model),
+#'   runCovariateSummary = FALSE
+#' )
+#' # validate on Eunomia example database
 #' connectionDetails <- Eunomia::getEunomiaConnectionDetails()
 #' Eunomia::createCohorts(connectionDetails)
-#' databaseDetails <- createDatabaseDetails(connectionDetails = connectionDetails,
-#' cdmDatabaseSchema = "main", cdmDatabaseName = "Eunomia", cdmDatabaseId = 1,
-#' targetId = 1, outcomeIds = 3)
-#' path <- file.path(tempdir(), "validation")
+#' databaseDetails <- createDatabaseDetails(
+#'   connectionDetails = connectionDetails,
+#'   cdmDatabaseSchema = "main",
+#'   cdmDatabaseName = "Eunomia",
+#'   cdmDatabaseId = 1,
+#'   targetId = 1,
+#'   outcomeIds = 3
+#' )
+#' path <- file.path(tempdir(), "validateExternal_val")
 #' validateExternal(validationDesign, databaseDetails, outputFolder = path)
 #' # see generated result files
 #' dir(path, recursive = TRUE)

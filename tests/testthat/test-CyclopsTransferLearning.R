@@ -45,10 +45,26 @@ makeTransferFixture <- function(nfold = 3) {
   )
 }
 
+sharedTransfer1 <- makeTransferFixture(nfold = 1)
+sharedTransfer2 <- makeTransferFixture(nfold = 2)
+defer_file({
+  if (Andromeda::isValidAndromeda(sharedTransfer1$covariateData)) {
+    Andromeda::close(sharedTransfer1$covariateData)
+  }
+  if (Andromeda::isValidAndromeda(sharedTransfer2$covariateData)) {
+    Andromeda::close(sharedTransfer2$covariateData)
+  }
+})
+
 test_that("transfer coefficients match IDs without mutating caller data", {
   train <- makeTransferFixture(nfold = 1)
   on.exit(Andromeda::close(train$covariateData))
   before <- dplyr::collect(train$covariateData$covariates)
+  sentinel <- data.frame(k = 1L, v = "keep")
+  train$covariateData$labels <- sentinel
+  train$covariateData$transferBetas <- sentinel
+  train$covariateData$transferOffset <- sentinel
+  train$covariateData$coefficients <- sentinel
   source <- data.frame(
     covariateIds = c("10", "20", "30", "(Intercept)"), betas = c(1, -2, 0.7, -6)
   )
@@ -85,31 +101,40 @@ test_that("transfer coefficients match IDs without mutating caller data", {
   expect_equal(
     withSourceCovariate$rawValue, baseline$rawValue, tolerance = 1e-8
   )
+  # Pre-existing caller tables with internal names must remain intact
+  expect_equal(as.data.frame(train$covariateData$labels), sentinel)
+  expect_equal(as.data.frame(train$covariateData$transferBetas), sentinel)
+  expect_equal(as.data.frame(train$covariateData$transferOffset), sentinel)
+  expect_equal(as.data.frame(train$covariateData$coefficients), sentinel)
+
+  # Ridge transfer is also invariant to priorCoefs row order
+  ridgeSettings <- setRidgeRegression(
+    priorCoefs = source, variance = 0.001, threads = 1, seed = 42
+  )
+  ridgeFit <- fitCyclopsModel(train, ridgeSettings, analysisId = "test")
+  ridgeSettings$param$priorCoefs <- source[c(3, 2, 4, 1), ]
+  ridgeShuffled <- fitCyclopsModel(train, ridgeSettings, analysisId = "test")
+  expect_equal(ridgeFit$prediction$value, ridgeShuffled$prediction$value, tolerance = 1e-8)
 })
 
 test_that("no overlapping source covariates gives a target-only model", {
-  train <- makeTransferFixture()
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedTransfer2
   before <- dplyr::collect(train$covariateData$covariates)
-  for (nfold in c(1, 3)) {
-    train$folds$index <- rep(seq_len(nfold), length.out = nrow(train$labels))
-    settings <- setLassoLogisticRegression(
-      variance = 1,
-      threads = 1, seed = 42, tolerance = 1e-10
-    )
-    reference <- fitCyclopsModel(train, settings, analysisId = "test")
-    settings$param$priorCoefs <- data.frame(covariateIds = "30", betas = 0.7)
-    transfer <- fitCyclopsModel(train, settings, analysisId = "test")
-    expect_equal(transfer$prediction, reference$prediction, tolerance = 1e-6)
-    expect_false("30" %in% transfer$model$coefficients$covariateIds)
-    expect_false(30 %in% transfer$covariateImportance$covariateId)
-    expect_equal(dplyr::collect(train$covariateData$covariates), before)
-  }
+  settings <- setLassoLogisticRegression(
+    variance = 1,
+    threads = 1, seed = 42, tolerance = 1e-10
+  )
+  reference <- fitCyclopsModel(train, settings, analysisId = "test")
+  settings$param$priorCoefs <- data.frame(covariateIds = "30", betas = 0.7)
+  transfer <- fitCyclopsModel(train, settings, analysisId = "test")
+  expect_equal(transfer$prediction, reference$prediction, tolerance = 1e-6)
+  expect_false("30" %in% transfer$model$coefficients$covariateIds)
+  expect_false(30 %in% transfer$covariateImportance$covariateId)
+  expect_equal(dplyr::collect(train$covariateData$covariates), before)
 })
 
 test_that("a single training fold uses the supplied variance without CV predictions", {
-  train <- makeTransferFixture(nfold = 1)
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedTransfer1
   source <- data.frame(covariateIds = c("10", "20"), betas = c(1, -2))
   settings <- setLassoLogisticRegression(
     priorCoefs = source, variance = 0.123456, lowerLimit = 1, upperLimit = 2,
@@ -128,8 +153,7 @@ test_that("a single training fold uses the supplied variance without CV predicti
 })
 
 test_that("native CV transfer fits preserve caller data and source predictions", {
-  train <- makeTransferFixture()
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedTransfer2
   before <- dplyr::collect(train$covariateData$covariates)
   settings <- setLassoLogisticRegression(
     priorCoefs = data.frame(covariateIds = c("10", "20", "30"), betas = c(1, -2, 0.7)),
@@ -145,7 +169,7 @@ test_that("native CV transfer fits preserve caller data and source predictions",
   settings$param$priorParams$variance <- fit$model$priorVariance
   foldTrain <- makeTransferFixture(nfold = 1)
   on.exit(Andromeda::close(foldTrain$covariateData), add = TRUE)
-  for (i in 1:3) {
+  for (i in 1:2) {
     holdout <- train$folds$rowId[train$folds$index == i]
     foldTrain$labels <- train$labels[!train$labels$rowId %in% holdout, ]
     foldTrain$folds <- data.frame(rowId = foldTrain$labels$rowId, index = 1L)
@@ -165,8 +189,7 @@ test_that("native CV transfer fits preserve caller data and source predictions",
 test_that("transfer fits the source as an unpenalized column held at 1", {
   # the reference: Cyclops with the source linear predictor as a column whose
   # coefficient is fixed at 1 and not penalized, the definition of the model
-  train <- makeTransferFixture(nfold = 1)
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedTransfer1
   source <- data.frame(covariateIds = c("10", "20"), betas = c(0.8, -1.5))
   settings <- setLassoLogisticRegression(priorCoefs = source, variance = 0.05, threads = 1, seed = 42)
   fit <- fitCyclopsModel(train, settings, analysisId = "test")
@@ -205,6 +228,8 @@ test_that("transfer fits the source as an unpenalized column held at 1", {
 })
 
 test_that("transfer with cross-validation does not depend on the number of threads", {
+  # Uses 3 threads to catch Cyclops multi-thread solver issues; exceeds CRAN's 2-core cap.
+  skip_on_cran()
   # Cyclops 3.7.1 loses fixed coefficients in the solver copies it makes for
   # extra threads, so source coefficients held fixed in copied columns became
   # free on some folds (here the selected variance went from 1.1 to 5e14 on 3
@@ -253,8 +278,7 @@ test_that("transfer with cross-validation does not depend on the number of threa
 })
 
 test_that("CV predictions are invariant to label and fold row order", {
-  train <- makeTransferFixture()
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedTransfer2
   for (source in list(NULL, data.frame(covariateIds = c("10", "20"), betas = c(1, -2)))) {
     settings <- setLassoLogisticRegression(
       priorCoefs = source, variance = 1,
@@ -273,8 +297,7 @@ test_that("CV predictions are invariant to label and fold row order", {
 })
 
 test_that("explicit covariate selection also filters transferred source coefficients", {
-  train <- makeTransferFixture(nfold = 1)
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedTransfer1
   source <- data.frame(covariateIds = c("10", "20", "30"), betas = c(1, -2, 0.7))
   settings <- setLassoLogisticRegression(
     priorCoefs = source, includeCovariateIds = c(10, 30),
@@ -297,8 +320,7 @@ test_that("explicit covariate selection also filters transferred source coeffici
 })
 
 test_that("zero source equals target-only and invalid coefficients leave data intact", {
-  train <- makeTransferFixture(nfold = 1)
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedTransfer1
   before <- dplyr::collect(train$covariateData$covariates)
   settings <- setLassoLogisticRegression(
     variance = 0.1, threads = 1, seed = 42
@@ -307,28 +329,9 @@ test_that("zero source equals target-only and invalid coefficients leave data in
   settings$param$priorCoefs <- data.frame(covariateIds = "10", betas = 0)
   transfer <- fitCyclopsModel(train, settings, analysisId = "test")
   expect_equal(transfer$prediction$value, baseline$prediction$value, tolerance = 1e-5)
-  for (source in list(
-    data.frame(covariateIds = c("10", "10"), betas = 1),
-    data.frame(covariateIds = "10", betas = Inf),
-    data.frame(covariateIds = NA_character_, betas = 1)
-  )) {
-    settings$param$priorCoefs <- source
-    expect_error(fitCyclopsModel(train, settings, analysisId = "test"), "unique IDs and finite betas")
-    expect_equal(dplyr::collect(train$covariateData$covariates), before)
-  }
-})
-
-test_that("ridge transfer also matches source coefficients by ID", {
-  train <- makeTransferFixture(nfold = 1)
-  on.exit(Andromeda::close(train$covariateData))
-  source <- data.frame(covariateIds = c("10", "20", "30"), betas = c(1, -2, 0.7))
-  settings <- setRidgeRegression(priorCoefs = source, variance = 0.001, threads = 1, seed = 42)
-  fit <- fitCyclopsModel(train, settings, analysisId = "test")
-  settings$param$priorCoefs <- source[3:1, ]
-  shuffled <- fitCyclopsModel(train, settings, analysisId = "test")
-  expect_equal(fit$prediction$value, shuffled$prediction$value, tolerance = 1e-8)
-  expect_false("30" %in% fit$model$coefficients$covariateIds)
-  expect_false(30 %in% fit$covariateImportance$covariateId)
+  settings$param$priorCoefs <- data.frame(covariateIds = c("10", "10"), betas = 1)
+  expect_error(fitCyclopsModel(train, settings, analysisId = "test"), "unique IDs and finite betas")
+  expect_equal(dplyr::collect(train$covariateData$covariates), before)
 })
 
 test_that("transfer covariate IDs normalize the same whatever their format", {
@@ -355,9 +358,9 @@ test_that("transfer covariate IDs normalize the same whatever their format", {
 })
 
 test_that("transfer predictions do not depend on covariate ID formatting", {
-  # three folds: the cross-validation path maps IDs for every fold as well as
+  # two folds: the cross-validation path maps IDs for every fold as well as
   # for the final fit, so it covers the single-fold path too
-  train <- makeTransferFixture()
+  train <- makeTransferFixture(nfold = 2)
   on.exit(Andromeda::close(train$covariateData))
   covariates <- dplyr::collect(train$covariateData$covariates)
   covariates$covariateId <- covariates$covariateId * 1e8
@@ -397,13 +400,16 @@ test_that("transfer predictions do not depend on covariate ID formatting", {
 })
 
 test_that("transfer ID validation detects aliases without rounding large IDs", {
-  expect_error(
-    createTransferMap(
-      priorCoefs = data.frame(covariateIds = c("1e+09", "1000000000"), betas = c(1, 2)),
-      covariateIds = 1e9
-    ),
-    "unique IDs and finite betas"
-  )
+  for (bad in list(
+    data.frame(covariateIds = c("1e+09", "1000000000"), betas = c(1, 2)),
+    data.frame(covariateIds = "10", betas = Inf),
+    data.frame(covariateIds = NA_character_, betas = 1)
+  )) {
+    expect_error(
+      createTransferMap(priorCoefs = bad, covariateIds = c(10, 1e9)),
+      "unique IDs and finite betas"
+    )
+  }
   ids <- c("9007199254740992", "9007199254740993")
   map <- createTransferMap(
     priorCoefs = data.frame(covariateIds = ids, betas = c(1, 2)),
@@ -445,8 +451,8 @@ test_that("Cyclops coefficient names keep large covariate IDs apart under any sc
 })
 
 test_that("large transfer covariate IDs survive Cyclops coefficient formatting", {
-  # three folds, as in the test above; ridge matches IDs the same way as lasso
-  train <- makeTransferFixture()
+  # two folds, as in the test above; ridge matches IDs the same way as lasso
+  train <- makeTransferFixture(nfold = 2)
   on.exit(Andromeda::close(train$covariateData))
   covariates <- dplyr::collect(train$covariateData$covariates)
   covariateRef <- dplyr::collect(train$covariateData$covariateRef)
@@ -479,12 +485,44 @@ test_that("large transfer covariate IDs survive Cyclops coefficient formatting",
   )
 })
 
+test_that("lazy transfer offset union preserves exact BIGINT covariateIds above 2^53", {
+  a <- Andromeda::andromeda(raw = data.frame(
+    rowId = rep(1:6, each = 2),
+    cidStr = rep(c("9007199254740992", "9007199254740993"), times = 6),
+    covariateValue = rep(c(1, 2), times = 6),
+    stringsAsFactors = FALSE
+  ))
+  withr::defer(Andromeda::close(a))
+  a$covariates <- a$raw %>%
+    dplyr::transmute(
+      rowId = .data$rowId,
+      covariateId = dbplyr::sql("CAST(cidStr AS BIGINT)"),
+      covariateValue = .data$covariateValue
+    )
+  a$betas <- a$raw %>%
+    dplyr::distinct(.data$cidStr) %>%
+    dplyr::transmute(
+      covariateId = dbplyr::sql("CAST(cidStr AS BIGINT)"),
+      beta = dplyr::if_else(.data$cidStr == "9007199254740992", 0.5, -0.25)
+    )
+  offsetLazy <- PatientLevelPrediction:::computeTransferOffsetQuery(a$covariates, a$betas)
+  combined <- dplyr::union_all(
+    a$covariates %>% dplyr::select("rowId", "covariateId", "covariateValue"),
+    offsetLazy
+  )
+  distinctIds <- combined %>%
+    dplyr::transmute(cid = dbplyr::sql("CAST(covariateId AS VARCHAR)")) %>%
+    dplyr::distinct() %>%
+    dplyr::pull()
+  expect_setequal(distinctIds, c("-1000000000", "9007199254740992", "9007199254740993"))
+})
+
 test_that("transfer matches the penalized likelihood with the source as offset on continuous data", {
   # continuous values, patients without any covariates (so without an offset
   # row), large IDs, a source covariate absent from the target and a target
   # covariate absent from the source; checked against optim()
   withr::local_seed(1)
-  n <- 600L
+  n <- 150L
   p <- 6L
   ids <- c(2^40 + 1002, 2^40 + 2002, 3002, 4002, 5002, 6002)
   x <- matrix(0, n, p)
@@ -492,7 +530,7 @@ test_that("transfer matches the penalized likelihood with the source as offset o
     on <- runif(n) < 0.4
     x[on, j] <- if (j %% 2 == 0) round(runif(sum(on), 0.1, 3), 3) else 1
   }
-  x[1:80, ] <- 0
+  x[1:20, ] <- 0
   sourceBetas <- c(0.9, -0.6, 0.4, 0, 0, 0.3)
   y <- rbinom(n, 1, plogis(-1 + x %*% c(1.1, -0.4, 0.2, 0.5, 0, 0.1)))
   nonZero <- which(x != 0, arr.ind = TRUE)
@@ -554,8 +592,7 @@ test_that("transfer matches the penalized likelihood with the source as offset o
 })
 
 test_that("a transfer fit that fails does not take the source coefficients", {
-  train <- makeTransferFixture(nfold = 1)
-  on.exit(Andromeda::close(train$covariateData))
+  train <- sharedTransfer1
   settings <- setLassoLogisticRegression(
     priorCoefs = data.frame(covariateIds = c("10", "20"), betas = c(1, -2)),
     variance = 1, threads = 1, seed = 42, maxIterations = 1

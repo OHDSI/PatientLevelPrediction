@@ -20,12 +20,13 @@ loads the plp model
 Loads a plp model that was saved using \code{savePlpModel()}
 }
 \examples{
-\donttest{ \dontshow{ # takes too long }
-data("simulationProfile")
-plpData <- simulatePlpData(simulationProfile, n = 1000, seed = 42)
+\donttest{
+plpModel <- createGlmModel(
+  coefficients = data.frame(covariateId = c(1002, 8532001), coefficient = c(0.05, 0.3)),
+  intercept = -2
+)
 saveLoc <- file.path(tempdir(), "loadPlpModel")
-plpResult <- runPlp(plpData, outcomeId = 3, saveDirectory = saveLoc)
-savePlpModel(plpResult$model, file.path(saveLoc, "savedModel"))
+savePlpModel(plpModel, file.path(saveLoc, "savedModel"))
 loadedModel <- loadPlpModel(file.path(saveLoc, "savedModel"))
 # show design of loaded model
 str(loadedModel$modelDesign)

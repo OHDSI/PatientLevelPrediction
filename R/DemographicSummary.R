@@ -28,25 +28,25 @@
 #' @return
 #' A dataframe with the demographic summary
 #' @examples
-#' \donttest{ \dontshow{ # takes too long }
-#' # simulate data
-#' data("simulationProfile")
-#' plpData <- simulatePlpData(simulationProfile, n = 500, seed = 42)
-#' # create study population, split into train/test and preprocess with default settings
-#' population <- createStudyPopulation(plpData, outcomeId = 3)
-#' data <- splitData(plpData, population, createDefaultSplitSetting())
-#' data$Train$covariateData <- preprocessData(data$Train$covariateData)
-#' saveLoc <- file.path(tempdir(), "demographicSummary")
-#' # fit a lasso logistic regression model using the training data
-#' plpModel <- fitPlp(data$Train, modelSettings=setLassoLogisticRegression(seed=42),
-#'                    analysisId=1, analysisPath=saveLoc)
-#' demographicSummary <- getDemographicSummary(plpModel$prediction, 
-#'                                             "binary", 
-#'                                             typeColumn = "evaluationType")
+#' \donttest{
+#' set.seed(42)
+#' n <- 200
+#' value <- stats::runif(n)
+#' prediction <- data.frame(
+#'   rowId = seq_len(n),
+#'   value = value,
+#'   outcomeCount = as.numeric(stats::rbinom(n, 1, value)),
+#'   ageYear = sample(25:75, n, replace = TRUE),
+#'   gender = sample(c(8507, 8532), n, replace = TRUE),
+#'   evaluationType = "Test"
+#' )
+#' demographicSummary <- getDemographicSummary(
+#'   prediction,
+#'   "binary",
+#'   typeColumn = "evaluationType"
+#' )
 #' # show the demographic summary dataframe
 #' str(demographicSummary)
-#' # clean up
-#' unlink(saveLoc, recursive = TRUE)
 #' }
 #' @export
 getDemographicSummary <- function(

@@ -1,11 +1,12 @@
 # this files contains the objects used in the tests:
 
-# Parallel test processes (testthat starts them with callr): libraries that use
-# every core by default get one thread each, so the processes do not compete for
-# the cores. Set before Python starts.
-if (identical(Sys.getenv("CALLR_IS_RUNNING"), "true")) {
+# Parallel test processes (testthat starts them with callr) and CRAN checks:
+# limit libraries that use every core by default to one thread, and disable
+# Andromeda's disk-space rJava check during tests. Set before Python starts.
+if (identical(Sys.getenv("CALLR_IS_RUNNING"), "true") ||
+    !identical(Sys.getenv("NOT_CRAN"), "true")) {
   Sys.setenv(OMP_NUM_THREADS = "1", OPENBLAS_NUM_THREADS = "1", MKL_NUM_THREADS = "1")
-  options(andromedaThreads = 1)
+  options(andromedaThreads = 1L, warnDiskSpaceThreshold = 0)
 }
 if (Sys.getenv("GITHUB_ACTIONS") == "true") {
   # Download the PostreSQL driver ---------------------------
@@ -28,6 +29,18 @@ if (rlang::is_installed("reticulate") && identical(Sys.getenv("NOT_CRAN"), "true
     sklearn <- reticulate::import("sklearn")
   } else {
     reticulate::py_require("scikit-learn")
+  }
+}
+
+# Defers cleanup until the end of the calling test file (not the whole suite),
+# so file-scoped Andromeda fixtures are closed immediately when the file ends.
+defer_file <- function(expr, env = parent.frame()) {
+  exprSub <- substitute(expr)
+  action <- function() eval(exprSub, envir = env)
+  if (!identical(env, .GlobalEnv)) {
+    withr::defer(action(), envir = env)
+  } else {
+    register_cleanup(action)
   }
 }
 
@@ -128,7 +141,7 @@ if (requireNamespace("pkgload", quietly = TRUE) &&
 
 
 
-if (rlang::is_installed("curl")) {
+if (identical(Sys.getenv("NOT_CRAN"), "true") && rlang::is_installed("curl")) {
   internet <- curl::has_internet()
   message("Internet: ", internet)
 } else {

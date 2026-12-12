@@ -444,7 +444,8 @@ simulatePlpData <- function(plpDataSimulationProfile, n = 10000, seed = NULL) {
       plpModel = plpDataSimulationProfile$outcomeModelPlpModels[[i]],
       cohorts = cohorts,
       covariateData = covariateData,
-      metaData = plpDataSimulationProfile$metaData
+      metaData = plpDataSimulationProfile$metaData,
+      covariatesDf = covariates
     )
     daysToEvent <- rep(NA_integer_, nrow(prediction))
     withLocalSeed(outcomeSeeds[i], {
@@ -470,8 +471,6 @@ simulatePlpData <- function(plpDataSimulationProfile, n = 10000, seed = NULL) {
   }
   allOutcomes <- dplyr::bind_rows(allOutcomes)
   simulationTruth <- dplyr::bind_rows(allSimulationTruth)
-
-  covariateData$coefficients <- NULL
 
   # Remove rownames else they will be copied to the ffdf objects:
   metaData <- list()
@@ -562,7 +561,7 @@ simulateGenderCovariates <- function(covariatePrevalence, n) {
   ))
 }
 
-predictSimulationOutcomeRisk <- function(outcomeModel, plpModel, cohorts, covariateData, metaData) {
+predictSimulationOutcomeRisk <- function(outcomeModel, plpModel, cohorts, covariateData, metaData, covariatesDf = NULL) {
   if (!is.null(plpModel)) {
     plpData <- list(
       cohorts = cohorts,
@@ -576,6 +575,44 @@ predictSimulationOutcomeRisk <- function(outcomeModel, plpModel, cohorts, covari
       plpData = plpData,
       population = cohorts
     ))
+  }
+
+  if (!is.null(covariatesDf)) {
+    covNames <- names(outcomeModel)
+    betas <- as.numeric(outcomeModel)
+    isIntercept <- covNames %in% "(Intercept)"
+    intercept <- betas[isIntercept]
+    if (length(intercept) == 0L) intercept <- 0
+    nonIntIds <- covNames[!isIntercept]
+    nonIntBetas <- betas[!isIntercept]
+    nz <- nonIntBetas != 0
+    prediction <- cohorts
+    if (any(nz)) {
+      nzIds <- suppressWarnings(as.numeric(nonIntIds[nz]))
+      nzBetas <- nonIntBetas[nz]
+      vals <- numeric(nrow(prediction))
+      if (nrow(covariatesDf) > 0L) {
+        cIdx <- matchIds(covariatesDf$covariateId, nzIds)
+        matched <- !is.na(cIdx)
+        if (any(matched)) {
+          prodVals <- covariatesDf$covariateValue[matched] * nzBetas[cIdx[matched]]
+          prodVals[is.na(prodVals)] <- 0
+          rIdx <- matchIds(covariatesDf$rowId[matched], prediction$rowId)
+          valid <- !is.na(rIdx)
+          if (any(valid)) {
+            sums <- rowsum(prodVals[valid], rIdx[valid], reorder = FALSE)
+            vals[as.integer(rownames(sums))] <- as.numeric(sums)
+          }
+        }
+      }
+      prediction$rawValue <- vals + intercept[1L]
+    } else {
+      warning("Model had no non-zero coefficients so predicted same for all population...")
+      prediction$rawValue <- rep(0, nrow(prediction)) + intercept[1L]
+    }
+    prediction$value <- 1 / (1 + exp(0 - prediction$rawValue))
+    attr(prediction, "metaData")$modelType <- "binary"
+    return(prediction)
   }
 
   coefficients <- data.frame(
@@ -957,29 +994,33 @@ getBenchmarkObservableWindowEnd <- function(cohorts, riskWindowEnd = NULL) {
 }
 
 resampleBenchmarkCovariateData <- function(covariateData, rowMap, populationSize, cohortId) {
-  covariateData$benchmarkRowMap <- rowMap
-  on.exit(covariateData$benchmarkRowMap <- NULL, add = TRUE)
-
   if ("analysisRef" %in% names(covariateData)) {
     result <- Andromeda::andromeda(
-      covariateRef = covariateData$covariateRef,
-      analysisRef = covariateData$analysisRef
+      covariateRef = as.data.frame(dplyr::collect(covariateData$covariateRef)),
+      analysisRef = as.data.frame(dplyr::collect(covariateData$analysisRef))
     )
   } else {
-    covariateRef <- covariateData$covariateRef %>% dplyr::collect()
+    covariateRef <- as.data.frame(covariateData$covariateRef %>% dplyr::collect())
     result <- Andromeda::andromeda(
       covariateRef = covariateRef,
       analysisRef = data.frame(analysisId = unique(covariateRef$analysisId))
     )
   }
 
-  result$covariates <- covariateData$covariates %>%
-    dplyr::inner_join(covariateData$benchmarkRowMap, by = c("rowId" = "sourceRowId")) %>%
-    dplyr::transmute(
-      rowId = .data$newRowId,
-      covariateId = .data$covariateId,
-      covariateValue = .data$covariateValue
-    )
+  withTempAndromedaTable(
+    covariateData,
+    "bmrmap",
+    rowMap,
+    function(rmapTbl) {
+      result$covariates <- covariateData$covariates %>%
+        dplyr::inner_join(rmapTbl, by = c("rowId" = "sourceRowId")) %>%
+        dplyr::transmute(
+          rowId = .data$newRowId,
+          covariateId = .data$covariateId,
+          covariateValue = .data$covariateValue
+        )
+    }
+  )
 
   result <- asCovariateData(result)
   metaData <- attr(covariateData, "metaData")
@@ -1032,18 +1073,23 @@ calculateBenchmarkTruthFromCoefficients <- function(covariateData, rowMap, coeff
 
   linearPredictor <- rep(as.numeric(intercept[1]), nrow(rowMap))
   if (length(covariateCoefficients) > 0) {
-    covariateData$benchmarkCoefficients <- data.frame(
+    coefDf <- data.frame(
       covariateId = as.numeric(names(covariateCoefficients)),
       beta = as.numeric(covariateCoefficients)
     )
-    on.exit(covariateData$benchmarkCoefficients <- NULL, add = TRUE)
-
-    rowContributions <- covariateData$covariates %>%
-      dplyr::inner_join(covariateData$benchmarkCoefficients, by = "covariateId") %>%
-      dplyr::mutate(contribution = .data$covariateValue * .data$beta) %>%
-      dplyr::group_by(.data$rowId) %>%
-      dplyr::summarise(contribution = sum(.data$contribution, na.rm = TRUE)) %>%
-      dplyr::collect()
+    rowContributions <- withTempAndromedaTable(
+      covariateData,
+      "bmcoef",
+      coefDf,
+      function(coefTbl) {
+        covariateData$covariates %>%
+          dplyr::inner_join(coefTbl, by = "covariateId") %>%
+          dplyr::mutate(contribution = .data$covariateValue * .data$beta) %>%
+          dplyr::group_by(.data$rowId) %>%
+          dplyr::summarise(contribution = sum(.data$contribution, na.rm = TRUE)) %>%
+          dplyr::collect()
+      }
+    )
     if (nrow(rowContributions) > 0) {
       linearPredictor[rowContributions$rowId] <- linearPredictor[rowContributions$rowId] + rowContributions$contribution
     }

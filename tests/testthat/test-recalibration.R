@@ -425,15 +425,15 @@ test_that("externalValidatePlp evaluates both recalibration methods on the origi
     as.numeric(stats$value[stats$evaluation == evaluation & stats$metric == name])
   }
 
+  alone <- stats::setNames(lapply(methods, runValidation), methods)
   for (order in list(methods, rev(methods))) {
     combined <- runValidation(order)
     expect_equal(nrow(recalRows(combined$prediction, "Validation")), 100)
     for (m in methods) {
-      alone <- runValidation(m)
       expect_equal(nrow(recalRows(combined$prediction, m)), 100)
       expect_equal(metric(combined, m, "populationSize"), 100)
       expect_equal(metric(combined, m, "outcomeCount"), 30)
-      expect_equal(metric(combined, m, "AUROC"), metric(alone, m, "AUROC"))
+      expect_equal(metric(combined, m, "AUROC"), metric(alone[[m]], m, "AUROC"))
     }
   }
 })
@@ -610,7 +610,7 @@ test_that("weakRecalibration survival uses survivalTime, not cohort end", {
 })
 
 refitFixture <- function(excludedValue = NULL) {
-  # 60 people with x = 0 (15 cases) and 60 with x = 1 (45 cases)
+  # 60 people with x = 0 (15 cases, p = 0.25) and 60 with x = 1 (45 cases, p = 0.75)
   x <- rep(c(0, 1), each = 60)
   y <- c(rep(0, 45), rep(1, 15), rep(0, 15), rep(1, 45))
   population <- data.frame(
@@ -623,18 +623,20 @@ refitFixture <- function(excludedValue = NULL) {
     restrictPlpDataSettings = createRestrictPlpDataSettings(),
     populationSettings = createStudyPopulationSettings()
   )
-  covariateData <- FeatureExtraction::createEmptyCovariateData(1, FALSE, FALSE)
   records <- data.frame(rowId = which(x != 0), covariateId = 1001, covariateValue = x[x != 0])
   if (!is.null(excludedValue)) {
     records <- rbind(records, data.frame(rowId = 121, covariateId = 1001, covariateValue = excludedValue))
   }
-  covariateData$covariates <- records
-  covariateData$covariateRef <- data.frame(
-    covariateId = 1001, covariateName = "Selected predictor", analysisId = 1, conceptId = 100
-  )
-  covariateData$analysisRef <- data.frame(
-    analysisId = 1, analysisName = "Test", domainId = "Measurement",
-    startDay = -30, endDay = 0, isBinary = "N", missingMeansZero = "Y"
+  covariateData <- makeCovariateData(
+    covariates = records,
+    covariateRef = data.frame(
+      covariateId = 1001, covariateName = "Selected predictor", analysisId = 1, conceptId = 100
+    ),
+    analysisRef = data.frame(
+      analysisId = 1, analysisName = "Test", domainId = "Measurement",
+      startDay = -30, endDay = 0, isBinary = "N", missingMeansZero = "Y"
+    ),
+    metaData = list(populationSize = nrow(population), cohortIds = 1)
   )
   cohorts <- rbind(population, transform(population[1, ], rowId = 121, subjectId = 121))
   plpData <- list(covariateData = covariateData, cohorts = cohorts, metaData = list(covariateSettings = NULL))
@@ -648,7 +650,7 @@ refitFixture <- function(excludedValue = NULL) {
   )
 }
 
-test_that("recalibratePlpRefit ignores covariates of patients outside newPopulation", {
+test_that("recalibratePlpRefit ignores excluded patients and returns one full-model prediction per patient", {
   skip_if_not_installed("Cyclops")
   clean <- refitFixture()
   contaminated <- refitFixture(excludedValue = 10)
@@ -678,26 +680,14 @@ test_that("recalibratePlpRefit ignores covariates of patients outside newPopulat
   # the caller's covariate data keeps the excluded patient
   contaminatedRows <- contaminated$plpData$covariateData$covariates %>% dplyr::collect()
   expect_equal(sum(contaminatedRows$rowId == 121), 1)
-})
 
-test_that("recalibratePlpRefit returns one full-model prediction per patient", {
-  skip_if_not_installed("Cyclops")
-  fixture <- refitFixture()
-  withr::defer(Andromeda::close(fixture$plpData$covariateData))
-
-  fit <- withr::with_seed(42, recalibratePlpRefit(
-    plpModel = fixture$model,
-    newPopulation = fixture$population,
-    newData = fixture$plpData,
-    returnModel = TRUE
-  ))
-
-  refitRows <- recalRows(fit$prediction, "recalibrationRefit")
+  # full-model predictions: one row per patient, matching group probabilities
+  refitRows <- recalRows(cleanFit$prediction, "recalibrationRefit")
   expect_equal(nrow(refitRows), 120)
   expect_equal(anyDuplicated(refitRows$rowId), 0)
-  expect_equal(nrow(recalRows(fit$prediction, "validation")), 120)
+  expect_equal(nrow(recalRows(cleanFit$prediction, "validation")), 120)
   expect_equal(sum(refitRows$outcomeCount), 60)
   expect_equal(refitRows$value[refitRows$rowId %in% 1:60], rep(0.25, 60), tolerance = 1e-3)
   expect_equal(refitRows$value[refitRows$rowId %in% 61:120], rep(0.75, 60), tolerance = 1e-3)
-  expect_equal(nrow(fit$model$prediction), 120)
+  expect_equal(nrow(cleanFit$model$prediction), 120)
 })
